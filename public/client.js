@@ -1,295 +1,163 @@
 const socket = io();
 
-let gameData = null;
-let worldStats = null;
-let myCountry = 'RUS';
-let selectedTerritoryId = null;
-let activePane = null;
-let geoJson = null;
-let countryLayer = null;
+let myId = null;
+let state = null;
+let geoData = null;
+let countriesLayer = null;
+let attacksLayer = null;
+let attackRatio = 0.4;
 
 const map = L.map('map', {
-  center: [38, 18],
-  zoom: 3,
+  center: [30, 15],
+  zoom: 2,
   minZoom: 2,
   maxZoom: 6,
   zoomControl: false
 });
 
+// Чистый тёмный фон океанов без лишних надписей и городов
 L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
   subdomains: 'abcd',
   maxZoom: 19
 }).addTo(map);
 
-const markersLayer = L.layerGroup().addTo(map);
+attacksLayer = L.layerGroup().addTo(map);
 
+// Загружаем контуры стран мира
 fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
   .then(r => r.json())
-  .then(d => {
-    geoJson = d;
-    render();
+  .then(data => {
+    geoData = data;
+    renderAll();
   })
   .catch(() => {});
 
-const countrySelect = document.getElementById('countrySelect');
-const drawer = document.getElementById('drawer');
-const infoLine = document.getElementById('infoLine');
+const ratioSlider = document.getElementById('ratioSlider');
+const ratioLabel = document.getElementById('ratioLabel');
+const spawnBanner = document.getElementById('spawnBanner');
 
-countrySelect.addEventListener('change', (e) => {
-  myCountry = e.target.value;
-  selectedTerritoryId = null;
-  socket.emit('chooseCountry', myCountry);
-  render();
+ratioSlider.addEventListener('input', (e) => {
+  attackRatio = Number(e.target.value) / 100;
+  ratioLabel.textContent = e.target.value + '%';
 });
 
-document.getElementById('pauseBtn').addEventListener('click', () => socket.emit('togglePause'));
-
-document.getElementById('speedBtn').addEventListener('click', () => {
-  if (!gameData) return;
-  const next = gameData.speed >= 3 ? 1 : gameData.speed + 1;
-  socket.emit('setSpeed', next);
+document.getElementById('newRoundBtn').addEventListener('click', () => {
+  socket.emit('newRound');
 });
 
-document.getElementById('deployBtn').addEventListener('click', () => {
-  if (!selectedTerritoryId) return showNotice('Сначала выберите свою территорию');
-  socket.emit('deploy', { territoryId: selectedTerritoryId, amount: 10000 });
+socket.on('playerInit', ({ playerId, state: initState }) => {
+  myId = playerId;
+  state = initState;
+  renderAll();
 });
 
-document.getElementById('buildCityBtn').addEventListener('click', () => {
-  if (!selectedTerritoryId) return showNotice('Выберите свою территорию');
-  socket.emit('build', { territoryId: selectedTerritoryId, buildingType: 'city' });
+socket.on('stateUpdate', (newState) => {
+  state = newState;
+  renderAll();
 });
 
-document.getElementById('buildPortBtn').addEventListener('click', () => {
-  if (!selectedTerritoryId) return showNotice('Выберите свою территорию');
-  socket.emit('build', { territoryId: selectedTerritoryId, buildingType: 'port' });
-});
-
-document.getElementById('buildFacBtn').addEventListener('click', () => {
-  if (!selectedTerritoryId) return showNotice('Выберите свою территорию');
-  socket.emit('build', { territoryId: selectedTerritoryId, buildingType: 'factory' });
-});
-
-document.querySelectorAll('.paneBtn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const p = btn.dataset.pane;
-    if (activePane === p) {
-      activePane = null;
-      drawer.classList.remove('open');
-    } else {
-      activePane = p;
-      drawer.classList.add('open');
-      renderDrawer();
-    }
-  });
-});
-
-document.getElementById('restartBtn').addEventListener('click', () => {
-  selectedTerritoryId = null;
-  socket.emit('restartMatch');
-});
-
-document.getElementById('playAgainBtn').addEventListener('click', () => {
-  selectedTerritoryId = null;
-  socket.emit('restartMatch');
-});
-
-socket.on('assignedCountry', (code) => {
-  myCountry = code;
-  countrySelect.value = code;
-  render();
-});
-
-socket.on('notice', (msg) => showNotice(msg));
-
-socket.on('worldState', ({ state, worldStats: stats }) => {
-  gameData = state;
-  worldStats = stats;
-  render();
-});
-
-function showNotice(msg) {
-  const el = document.getElementById('notice');
+socket.on('toast', (msg) => {
+  const el = document.getElementById('toast');
   el.textContent = msg;
   el.style.display = 'block';
-  clearTimeout(window.__nTimer);
-  window.__nTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
+  clearTimeout(window.__tTimer);
+  window.__tTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
+});
+
+function getCountryCenter(iso) {
+  if (!geoData) return null;
+  const feat = geoData.features.find(f => f.id === iso);
+  if (!feat) return null;
+  const bounds = L.geoJSON(feat).getBounds();
+  return bounds.getCenter();
 }
 
-function getCountryColor(code) {
-  const c = gameData.countries[code];
-  if (!c) return '#334155';
-  if (c.allianceId && gameData.alliances[c.allianceId]) {
-    return gameData.alliances[c.allianceId].color;
+function renderAll() {
+  if (!state) return;
+
+  const me = state.factions[myId];
+  if (me) {
+    document.getElementById('myColorDot').style.background = me.color;
+    document.getElementById('troopsVal').textContent = me.troops.toLocaleString();
   }
-  return c.color;
-}
 
-function render() {
-  if (!gameData || !worldStats) return;
+  const allTerrs = Object.values(state.territories);
+  const myTerrs = allTerrs.filter(t => t.ownerId === myId);
+  const pct = Math.round((myTerrs.length / Math.max(1, allTerrs.length)) * 100);
+  document.getElementById('landPct').textContent = pct + '%';
 
-  const c = gameData.countries[myCountry];
-  const myPct = worldStats.pctByCountry[myCountry] || 0;
-  document.getElementById('worldPct').textContent = myPct + '%';
-  document.getElementById('moneyVal').textContent = '$' + Math.floor(c.money / 1000) + 'k';
-  document.getElementById('mpVal').textContent = Math.floor(c.manpower / 1000) + 'k';
-  document.getElementById('pauseBtn').textContent = gameData.paused ? '▶' : '⏸';
-  document.getElementById('speedBtn').textContent = gameData.speed + 'x';
+  const hasSea = myTerrs.some(t => t.coastal);
+  const seaBadge = document.getElementById('seaBadge');
+  seaBadge.textContent = hasSea ? '⚓ Море: Есть' : '⚓ Море: Нет';
+  seaBadge.style.borderColor = hasSea ? '#38bdf8' : '#475569';
+  seaBadge.style.color = hasSea ? '#38bdf8' : '#94a3b8';
 
-  // Примерный доход в секунду
-  let inc = 1200;
-  for (const t of Object.values(gameData.territories)) {
-    if (t.owner === myCountry) inc += 1800 + t.cityLv * 1400 + t.portLv * 1900 + t.factoryLv * 1200;
-  }
-  document.getElementById('incMoney').textContent = '+$' + Math.round(inc / 1000) + 'k';
-
-  const al = c.allianceId ? gameData.alliances[c.allianceId] : null;
-  document.getElementById('allianceVal').textContent = al ? al.name : 'Без союза';
-
-  // Модалка победы на 80%
-  const winModal = document.getElementById('winModal');
-  if (gameData.winner) {
-    winModal.classList.add('show');
-    document.getElementById('winText').textContent =
-      `Страна «${gameData.winner.name}» захватила ${gameData.winner.pct}% территорий!`;
+  // Верхний баннер фазы спавна или победы
+  if (state.phase === 'SPAWN') {
+    spawnBanner.style.display = 'block';
+    const picked = myTerrs[0];
+    spawnBanner.textContent = picked
+      ? `⏳ Старт через ${Math.ceil(state.spawnTimer)}с · Выбрана: ${picked.name} (можно сменить кликом)`
+      : `⏳ Нажми на любую страну на карте, чтобы появиться (${Math.ceil(state.spawnTimer)}с)`;
+  } else if (state.phase === 'ENDED' && state.winner) {
+    spawnBanner.style.display = 'block';
+    spawnBanner.textContent = `🏆 Победитель: ${state.winner.name} (${state.winner.pct}% мира)! Нажми «Новый раунд»`;
   } else {
-    winModal.classList.remove('show');
+    spawnBanner.style.display = 'none';
   }
 
-  // Полигоны стран
-  if (geoJson) {
-    if (countryLayer) map.removeLayer(countryLayer);
-    const isoToCode = {};
-    for (const cnt of Object.values(gameData.countries)) {
-      isoToCode[cnt.iso] = cnt.code;
-    }
-    countryLayer = L.geoJSON(geoJson, {
-      filter: f => Boolean(isoToCode[f.id]),
-      style: f => {
-        const code = isoToCode[f.id];
+  if (state.logs && state.logs[0]) {
+    document.getElementById('logLine').textContent = state.logs[0];
+  }
+
+  // Отрисовка контуров стран (без городов и лишних меток)
+  if (geoData) {
+    if (countriesLayer) map.removeLayer(countriesLayer);
+
+    countriesLayer = L.geoJSON(geoData, {
+      filter: (feature) => Boolean(state.territories[feature.id]),
+      style: (feature) => {
+        const terr = state.territories[feature.id];
+        const owner = terr.ownerId ? state.factions[terr.ownerId] : null;
         return {
-          fillColor: getCountryColor(code),
-          color: '#0f172a',
+          // Нейтральные страны — единый тёмно-серый тон, занятые — цвет игрока или бота
+          fillColor: owner ? owner.color : '#1e293b',
+          fillOpacity: owner ? 0.65 : 0.35,
+          // Единый строгий контур границ стран (не разноцветный)
+          color: '#64748b',
           weight: 1.5,
-          opacity: 0.9,
-          fillOpacity: 0.45
+          opacity: 0.9
         };
+      },
+      onEachFeature: (feature, layer) => {
+        const iso = feature.id;
+        layer.on('click', () => {
+          if (state.phase === 'SPAWN') {
+            socket.emit('chooseSpawn', iso);
+          } else if (state.phase === 'PLAYING') {
+            socket.emit('attackCountry', { targetIso: iso, ratio: attackRatio });
+          }
+        });
       }
     }).addTo(map);
-    countryLayer.bringToBack();
   }
 
-  // Узлы территорий и связи
-  markersLayer.clearLayers();
-  const territories = Object.values(gameData.territories);
+  // Линии активных наступлений (сухопутные — сплошные, морские высадки — пунктир)
+  attacksLayer.clearLayers();
+  if (geoData && Array.isArray(state.activeAttacks)) {
+    state.activeAttacks.forEach(atk => {
+      if (!atk.fromIso || !atk.toIso) return;
+      const fromPt = getCountryCenter(atk.fromIso);
+      const toPt = getCountryCenter(atk.toIso);
+      const attacker = state.factions[atk.attackerId];
+      if (!fromPt || !toPt || !attacker) return;
 
-  territories.forEach(t => {
-    t.neighbors.forEach(nId => {
-      const nb = gameData.territories[nId];
-      if (!nb || t.id > nId) return;
-      const hostile = t.owner !== nb.owner;
-      L.polyline([[t.lat, t.lng], [nb.lat, nb.lng]], {
-        color: hostile ? '#f87171' : '#94a3b8',
-        weight: hostile ? 2.5 : 1.4,
-        opacity: hostile ? 0.7 : 0.35,
-        dashArray: hostile ? null : '4, 4'
-      }).addTo(markersLayer);
+      L.polyline([fromPt, toPt], {
+        color: attacker.color,
+        weight: 3,
+        opacity: 0.9,
+        dashArray: atk.isNaval ? '6, 6' : null
+      }).addTo(attacksLayer);
     });
-  });
-
-  territories.forEach(t => {
-    const isSel = selectedTerritoryId === t.id;
-    const bg = getCountryColor(t.owner);
-    const kTroops = Math.round(t.troops / 1000) + 'k';
-    const badges = `${t.isPort ? '⚓' + t.portLv : ''}🏙️${t.cityLv}🏭${t.factoryLv}`;
-
-    const html = `
-      <div class="nodePin ${isSel ? 'selected' : ''}" style="background:${bg};">
-        <div>${t.name.split(' ')[0]} · ${kTroops}</div>
-        <div style="font-size:9px;opacity:0.9;">${badges}</div>
-      </div>
-    `;
-
-    const m = L.marker([t.lat, t.lng], {
-      icon: L.divIcon({ html, className: '', iconSize: [86, 28] })
-    }).addTo(markersLayer);
-
-    m.on('click', () => handleTerritoryClick(t));
-  });
-
-  if (activePane) renderDrawer();
-}
-
-function handleTerritoryClick(t) {
-  if (selectedTerritoryId && selectedTerritoryId !== t.id) {
-    const prev = gameData.territories[selectedTerritoryId];
-    if (prev && prev.owner === myCountry && prev.neighbors.includes(t.id)) {
-      socket.emit('attack', { fromId: prev.id, toId: t.id });
-      selectedTerritoryId = t.owner === myCountry ? t.id : null;
-      render();
-      return;
-    }
-  }
-
-  selectedTerritoryId = t.id;
-  const ownerName = gameData.countries[t.owner]?.name || t.owner;
-  infoLine.textContent = `${t.name} (${ownerName}) | Войск: ${t.troops.toLocaleString()} | 🏙️${t.cityLv} ⚓${t.portLv} 🏭${t.factoryLv}`;
-  render();
-}
-
-function renderDrawer() {
-  if (!gameData || !activePane) return;
-
-  if (activePane === 'alliances') {
-    const c = gameData.countries[myCountry];
-    const currentAl = c.allianceId ? gameData.alliances[c.allianceId] : null;
-    const list = Object.values(gameData.alliances);
-
-    let html = `
-      <div style="margin-bottom:8px;">
-        <input id="allianceInput" placeholder="Название нового союза" style="width:65%;" />
-        <button id="createAlBtn" class="btnGreen">Создать</button>
-        ${currentAl ? `<button id="leaveAlBtn" class="btnRed">Выйти</button>` : ''}
-      </div>
-    `;
-
-    if (list.length === 0) {
-      html += `<div style="color:#94a3b8;">Активных альянсов пока нет. Создай союз с другом!</div>`;
-    } else {
-      list.forEach(al => {
-        const memberNames = al.members.map(code => gameData.countries[code]?.name || code).join(', ');
-        const isMember = al.members.includes(myCountry);
-        html += `
-          <div class="rowItem">
-            <div><b>${al.name}</b><br><span style="color:#94a3b8;">Участники: ${memberNames}</span></div>
-            ${isMember
-              ? `<span style="color:#4ade80;font-weight:700;">В союзе</span>`
-              : `<button class="btnBlue" onclick="joinAlliance('${al.id}')">Вступить</button>`}
-          </div>
-        `;
-      });
-    }
-
-    drawer.innerHTML = html;
-
-    document.getElementById('createAlBtn').addEventListener('click', () => {
-      const val = document.getElementById('allianceInput').value;
-      socket.emit('allianceAction', { mode: 'createOrJoin', payload: val });
-    });
-
-    const leaveBtn = document.getElementById('leaveAlBtn');
-    if (leaveBtn) {
-      leaveBtn.addEventListener('click', () => {
-        socket.emit('allianceAction', { mode: 'leave' });
-      });
-    }
-  } else if (activePane === 'events') {
-    drawer.innerHTML = gameData.events
-      .map(ev => `<div class="rowItem"><div>${ev}</div></div>`)
-      .join('');
   }
 }
-
-window.joinAlliance = (id) => {
-  socket.emit('allianceAction', { mode: 'createOrJoin', payload: id });
-};
