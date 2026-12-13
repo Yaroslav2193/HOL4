@@ -3,128 +3,77 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>RoWorld — Захват мира</title>
+  <title>RoWorld Conquest</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-    body { margin: 0; background: #0b1120; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
-    #map { width: 100vw; height: 100vh; z-index: 1; background: #0f172a; }
+    body { margin: 0; background: #090d16; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+    #map { width: 100vw; height: 100vh; z-index: 1; background: #0b1322; }
     .leaflet-control-attribution { display: none; }
 
-    #topHud {
+    #hudTop {
       position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
-      background: rgba(15, 23, 42, 0.94); border-bottom: 2px solid #334155;
-      padding: 6px 8px;
+      background: rgba(9, 13, 22, 0.9); border-bottom: 1px solid #334155;
+      padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      font-size: 13px;
     }
-    .topRow { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    select, button, input {
-      background: #1e293b; color: #f8fafc; border: 1px solid #475569;
-      border-radius: 6px; padding: 5px 8px; font-size: 12px; font-weight: 700;
+    .colorDot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; margin-right: 5px; border: 1px solid #fff; }
+    .pill { background: #1e293b; border: 1px solid #475569; padding: 4px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
+    button {
+      background: #2563eb; color: #fff; border: none; border-radius: 6px;
+      padding: 6px 10px; font-size: 12px; font-weight: 700;
     }
     button:active { transform: scale(0.96); }
-    .btnGreen { background: #15803d; border-color: #22c55e; }
-    .btnBlue { background: #1d4ed8; border-color: #3b82f6; }
-    .btnRed { background: #b91c1c; border-color: #ef4444; }
-    .subRow {
-      display: flex; justify-content: space-between; gap: 8px; margin-top: 5px;
-      font-size: 11px; background: rgba(2, 6, 23, 0.65); padding: 4px 8px; border-radius: 5px;
-      overflow-x: auto; white-space: nowrap;
-    }
-    .gold { color: #facc15; }
-    .cyan { color: #38bdf8; }
 
-    #bottomHud {
+    #spawnBanner {
+      position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 1000;
+      background: rgba(234, 179, 8, 0.95); color: #090d16; padding: 8px 14px;
+      border-radius: 8px; font-weight: 800; font-size: 13px; text-align: center;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.6); max-width: 92vw;
+    }
+
+    #hudBottom {
       position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000;
-      background: rgba(15, 23, 42, 0.96); border-top: 2px solid #334155;
-      padding: 7px 8px;
+      background: rgba(9, 13, 22, 0.94); border-top: 1px solid #334155;
+      padding: 8px 12px;
     }
-    #infoLine { font-size: 12px; color: #cbd5e1; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .actionGrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-    .subTabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 6px; }
+    .sliderRow { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 700; }
+    input[type=range] { flex: 1; accent-color: #3b82f6; }
+    #logLine { margin-top: 5px; font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-    #drawer {
-      display: none; margin-top: 6px; max-height: 36vh; overflow-y: auto;
-      background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 8px; font-size: 12px;
+    #toast {
+      position: fixed; top: 96px; left: 50%; transform: translateX(-50%); z-index: 2000;
+      display: none; background: rgba(220, 38, 38, 0.95); color: #fff;
+      padding: 8px 14px; border-radius: 6px; font-size: 12px; font-weight: 700;
+      max-width: 90vw; text-align: center;
     }
-    #drawer.open { display: block; }
-    .rowItem { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #334155; gap: 8px; }
-
-    #notice {
-      position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 2000;
-      display: none; background: #dc2626; color: #fff; padding: 7px 14px; border-radius: 6px;
-      font-size: 12px; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,0.6);
-    }
-
-    #winModal {
-      display: none; position: fixed; inset: 0; z-index: 3000;
-      background: rgba(2, 6, 23, 0.9); align-items: center; justify-content: center; padding: 20px;
-    }
-    #winModal.show { display: flex; }
-    .winCard { background: #1e293b; border: 2px solid #facc15; border-radius: 10px; padding: 20px; text-align: center; max-width: 360px; }
-
-    .nodePin {
-      background: #0f172a; color: #fff; border: 2px solid #fff; border-radius: 8px;
-      padding: 2px 6px; font-size: 10px; font-weight: 800; white-space: nowrap;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.8); text-align: center;
-    }
-    .nodePin.selected { border-color: #facc15; box-shadow: 0 0 12px #facc15; }
   </style>
 </head>
 <body>
 
-  <div id="topHud">
-    <div class="topRow">
-      <select id="countrySelect">
-        <option value="RUS">🔴 Россия</option>
-        <option value="USA">🔵 США</option>
-        <option value="DEU">⚫ Германия</option>
-        <option value="GBR">🟣 Британия</option>
-        <option value="FRA">🔷 Франция</option>
-        <option value="ITA">🟢 Италия</option>
-        <option value="POL">🟡 Польша</option>
-        <option value="TUR">🌹 Турция</option>
-        <option value="EGY">🟠 Египет</option>
-        <option value="BRA">emerald Бразилия</option>
-      </select>
-      <div>
-        <button id="pauseBtn">⏸</button>
-        <button id="speedBtn">1x</button>
-      </div>
+  <div id="hudTop">
+    <div>
+      <span id="myColorDot" class="colorDot"></span>
+      <b>⚔️ <span id="troopsVal">1500</span></b>
+      <span class="pill" style="margin-left:6px;">🌍 <span id="landPct">0%</span></span>
     </div>
-    <div class="subRow">
-      <div>🌍 Мир: <b class="cyan" id="worldPct">0%</b> / 80%</div>
-      <div>💵 <b class="gold" id="moneyVal">0</b> (<span id="incMoney">+0</span>/с)</div>
-      <div>👥 <b id="mpVal">0</b></div>
-      <div>🤝 <b id="allianceVal">Без союза</b></div>
+    <div style="display:flex; align-items:center; gap:6px;">
+      <span id="seaBadge" class="pill">⚓ Море: Нет</span>
+      <button id="newRoundBtn">🔄 Новый раунд</button>
     </div>
   </div>
 
-  <div id="notice"></div>
+  <div id="spawnBanner">⏳ Нажми на любую страну, чтобы появиться (15с)</div>
+  <div id="toast"></div>
   <div id="map"></div>
 
-  <div id="bottomHud">
-    <div id="infoLine">Нажми на свою территорию, затем на соседнюю для атаки</div>
-    <div class="actionGrid">
-      <button id="deployBtn" class="btnGreen">+10k войск</button>
-      <button id="buildCityBtn" class="btnBlue">🏙️ Город</button>
-      <button id="buildPortBtn" class="btnBlue">⚓ Порт</button>
-      <button id="buildFacBtn" class="btnBlue">🏭 Завод</button>
+  <div id="hudBottom">
+    <div class="sliderRow">
+      <span>Сила атаки: <b id="ratioLabel" style="color:#60a5fa;">40%</b></span>
+      <input id="ratioSlider" type="range" min="10" max="90" step="5" value="40">
     </div>
-    <div class="subTabs">
-      <button data-pane="alliances" class="paneBtn">🤝 Альянсы</button>
-      <button data-pane="events" class="paneBtn">📜 События</button>
-      <button id="restartBtn" class="btnRed">🔄 Новая игра</button>
-    </div>
-    <div id="drawer"></div>
-  </div>
-
-  <div id="winModal">
-    <div class="winCard">
-      <h2 style="margin-top:0;color:#facc15;">🏆 ПОБЕДА В ROWORLD!</h2>
-      <p id="winText"></p>
-      <button id="playAgainBtn" class="btnGreen" style="padding:8px 16px;">Сыграть снова</button>
-    </div>
+    <div id="logLine">Нажми на соседнюю страну для сухопутного захвата или на прибрежную через море</div>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
