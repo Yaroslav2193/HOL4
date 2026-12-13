@@ -3,155 +3,285 @@ const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 
+const { createInitialState } = require('./game/worldData');
+const { processDivisionsAndCombat } = require('./game/combatEngine');
+const { processDailyEconomy, processFocuses, runBotAI } = require('./game/economyAndFocus');
+const { saveGame, loadGame, clearSave } = require('./game/saveSystem');
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Состояние игрового мира
-let gameState = {
-  date: { year: 1936, month: 1, day: 1, hour: 0 },
-  paused: true,
-  speed: 1, // 1 = медленно, 2 = средне, 3 = быстро
-  countries: {
-    GER: { name: 'Германия', color: '#4a5568', manpower: 500000, factories: 12 },
-    SOV: { name: 'СССР', color: '#c53030', manpower: 800000, factories: 14 },
-    POL: { name: 'Польша', color: '#dd6b20', manpower: 200000, factories: 5 }
-  },
-  // Упрощённая сетка регионов (координаты и соседи)
-  provinces: {
-    berlin:   { id: 'berlin',   name: 'Берлин',     owner: 'GER', x: 150, y: 220, neighbors: ['breslau', 'konigs'] },
-    breslau:  { id: 'breslau',  name: 'Бреслау',    owner: 'GER', x: 230, y: 260, neighbors: ['berlin', 'warsaw'] },
-    konigs:   { id: 'konigs',   name: 'Кёнигсберг', owner: 'GER', x: 310, y: 150, neighbors: ['berlin', 'warsaw', 'minsk'] },
-    warsaw:   { id: 'warsaw',   name: 'Варшава',    owner: 'POL', x: 340, y: 240, neighbors: ['breslau', 'konigs', 'minsk', 'kiev'] },
-    minsk:    { id: 'minsk',    name: 'Минск',      owner: 'SOV', x: 460, y: 190, neighbors: ['konigs', 'warsaw', 'smolensk', 'kiev'] },
-    kiev:     { id: 'kiev',     name: 'Киев',       owner: 'SOV', x: 480, y: 310, neighbors: ['warsaw', 'minsk', 'smolensk'] },
-    smolensk: { id: 'smolensk', name: 'Смоленск',   owner: 'SOV', x: 580, y: 210, neighbors: ['minsk', 'kiev'] }
-  },
-  // Дивизии на карте
-  divisions: [
-    { id: 'div_1', owner: 'GER', name: '1. Пехотная', province: 'breslau', org: 100, str: 100, attack: 15, defense: 12, movingTo: null, progress: 0 },
-    { id: 'div_2', owner: 'GER', name: '2. Танковая',  province: 'konigs',  org: 100, str: 100, attack: 28, defense: 18, movingTo: null, progress: 0 },
-    { id: 'div_3', owner: 'SOV', name: '1-я Стрелковая', province: 'minsk', org: 100, str: 100, attack: 14, defense: 15, movingTo: null, progress: 0 },
-    { id: 'div_4', owner: 'SOV', name: '2-я Танковая',   province: 'kiev',  org: 100, str: 100, attack: 26, defense: 16, movingTo: null, progress: 0 },
-    { id: 'div_5', owner: 'POL', name: 'Армия Познань',  province: 'warsaw',org: 100, str: 100, attack: 12, defense: 18, movingTo: null, progress: 0 }
-  ]
-};
+let gameState = loadGame() || createInitialState();
 
-// Игровой цикл (тик времени)
+function areAtWar(state, c1, c2) {
+  if (!c1 || !c2 || c1 === c2) return false;
+  return state.wars.some(
+    w => (w.attacker === c1 && w.defender === c2) || (w.attacker === c2 && w.defender === c1)
+  );
+}
+
+function addLog(state, text) {
+  const d = state.date;
+  const pad = n => String(n).padStart(2, '0');
+  state.logs.unshift(`[${d.year}.${pad(d.month)}.${pad(d.day)} ${pad(d.hour)}:00] ${text}`);
+  if (state.logs.length > 40) state.logs.length = 40;
+}
+
+// Главный игровой тик (каждые 450 мс в реальном времени)
 setInterval(() => {
   if (gameState.paused) return;
 
-  // Продвигаем время
-  gameState.date.hour += gameState.speed;
-  if (gameState.date.hour >= 24) {
-    gameState.date.hour = 0;
-    gameState.date.day += 1;
-    if (gameState.date.day > 30) {
-      gameState.date.day = 1;
-      gameState.date.month += 1;
-      if (gameState.date.month > 12) {
-        gameState.date.month = 1;
-        gameState.date.year += 1;
+  const hoursStep = gameState.speed; // 1x = 1ч/тик, 2x = 2ч/тик, 3x = 3ч/тик, 4x = 4ч/тик
+  for (let i = 0; i < hoursStep; i++) {
+    gameState.date.hour += 1;
+
+    // Боевые и маршевые расчёты каждый час
+    processDivisionsAndCombat(gameState, areAtWar, (msg) => addLog(gameState, msg));
+
+    if (gameState.date.hour >= 24) {
+      gameState.date.hour = 0;
+      gameState.date.day += 1;
+
+      // Суточная экономика, производство, снабжение и фокусы
+      processDailyEconomy(gameState, (msg) => addLog(gameState, msg));
+      processFocuses(gameState, (msg) => addLog(gameState, msg));
+
+      // Ход ИИ для стран, которыми не управляют подключённые игроки
+      const occupiedCountries = new Set(Object.values(gameState.players).map(p => p.country));
+      runBotAI(gameState, occupiedCountries, areAtWar, (msg) => addLog(gameState, msg));
+
+      if (gameState.date.day > 30) {
+        gameState.date.day = 1;
+        gameState.date.month += 1;
+        if (gameState.date.month > 12) {
+          gameState.date.month = 1;
+          gameState.date.year += 1;
+        }
+      }
+
+      // Автосохранение раз в 5 игровых дней
+      if (gameState.date.day % 5 === 0) {
+        saveGame(gameState);
       }
     }
   }
 
-  // Обработка движения и боёв дивизий
-  gameState.divisions.forEach(div => {
-    if (div.movingTo) {
-      const targetProv = gameState.provinces[div.movingTo];
-      const defenders = gameState.divisions.filter(d => d.province === div.movingTo && d.owner !== div.owner);
+  io.emit('stateUpdate', gameState);
+}, 450);
 
-      if (defenders.length > 0) {
-        // Идёт бой!
-        const def = defenders[0];
-        def.org -= div.attack * 0.4;
-        div.org -= def.defense * 0.3;
+io.on('connection', (socket) => {
+  gameState.players[socket.id] = { country: 'DEU', connectedAt: Date.now() };
+  socket.emit('initPlayer', { socketId: socket.id, state: gameState });
+  io.emit('stateUpdate', gameState);
 
-        if (def.org <= 0) {
-          // Защитник отступает в соседнюю свою провинцию или расформировывается
-          const retreat = targetProv.neighbors.find(nId => gameState.provinces[nId].owner === def.owner);
-          if (retreat) {
-            def.province = retreat;
-            def.org = 20;
-          } else {
-            def.str = 0; // Окружён и уничтожен
-          }
-        }
-      } else {
-        // Путь свободен — продвигаемся в провинцию
-        div.progress += 15 * gameState.speed;
-        if (div.progress >= 100) {
-          div.province = div.movingTo;
-          targetProv.owner = div.owner; // Захват территории
-          div.movingTo = null;
-          div.progress = 0;
-        }
-      }
-    } else {
-      // Восстановление организации на месте
-      if (div.org < 100) div.org = Math.min(100, div.org + 1);
-    }
+  socket.on('selectCountry', (countryCode) => {
+    if (!gameState.countries[countryCode]) return;
+    gameState.players[socket.id] = { country: countryCode, connectedAt: Date.now() };
+    socket.emit('playerCountryChanged', countryCode);
+    io.emit('stateUpdate', gameState);
   });
 
-  // Удаляем уничтоженные в котлах дивизии
-  gameState.divisions = gameState.divisions.filter(d => d.str > 0);
-
-  io.emit('stateUpdate', gameState);
-}, 500);
-
-// Подключение игроков
-io.on('connection', (socket) => {
-  socket.emit('stateUpdate', gameState);
-
-  // Пауза / скорость
   socket.on('togglePause', () => {
     gameState.paused = !gameState.paused;
     io.emit('stateUpdate', gameState);
   });
 
   socket.on('setSpeed', (speed) => {
-    gameState.speed = speed;
+    const valid = [1, 2, 3, 4];
+    if (valid.includes(Number(speed))) {
+      gameState.speed = Number(speed);
+      io.emit('stateUpdate', gameState);
+    }
+  });
+
+  // Приказ одной или нескольким выбранным дивизиям
+  socket.on('orderDivisions', ({ divIds, targetRegId }) => {
+    const player = gameState.players[socket.id];
+    if (!player || !Array.isArray(divIds) || !gameState.regions[targetRegId]) return;
+
+    const targetReg = gameState.regions[targetRegId];
+    let movedCount = 0;
+
+    for (const divId of divIds) {
+      const div = gameState.divisions.find(d => d.id === divId && d.owner === player.country);
+      if (!div) continue;
+
+      const curReg = gameState.regions[div.region];
+      if (!curReg || !curReg.neighbors.includes(targetRegId)) continue;
+
+      if (targetReg.owner !== player.country && !areAtWar(gameState, player.country, targetReg.owner)) {
+        socket.emit('toast', `Нет войны с ${gameState.countries[targetReg.owner]?.name || targetReg.owner}! Откройте «Дипломатия».`);
+        continue;
+      }
+
+      div.movingTo = targetRegId;
+      div.progress = 0;
+      movedCount += 1;
+    }
+
+    if (movedCount > 0) {
+      io.emit('stateUpdate', gameState);
+    }
+  });
+
+  // Отмена приказа дивизиям
+  socket.on('stopDivisions', (divIds) => {
+    const player = gameState.players[socket.id];
+    if (!player || !Array.isArray(divIds)) return;
+    gameState.divisions.forEach(div => {
+      if (divIds.includes(div.id) && div.owner === player.country) {
+        div.movingTo = null;
+        div.progress = 0;
+      }
+    });
     io.emit('stateUpdate', gameState);
   });
 
-  // Приказ дивизии на атаку / перемещение
-  socket.on('moveDivision', ({ divId, targetProvId, playerCountry }) => {
-    const div = gameState.divisions.find(d => d.id === divId);
-    if (!div || div.owner !== playerCountry) return;
+  // Формирование дивизии с учётом склада снаряжения и людских ресурсов
+  socket.on('recruitDivision', ({ regId, templateKey }) => {
+    const player = gameState.players[socket.id];
+    if (!player) return;
+    const c = gameState.countries[player.country];
+    const reg = gameState.regions[regId];
+    const tpl = gameState.templates[templateKey];
+    if (!c || !reg || !tpl || reg.owner !== player.country) return;
 
-    const currentProv = gameState.provinces[div.province];
-    if (currentProv.neighbors.includes(targetProvId)) {
-      div.movingTo = targetProvId;
-      div.progress = 0;
+    if (c.manpower < tpl.manpower) {
+      socket.emit('toast', `Не хватает людских ресурсов (нужно ${tpl.manpower.toLocaleString()}).`);
+      return;
+    }
+    if (c.equipment.infantry < tpl.eqInf || c.equipment.armor < tpl.eqArmor) {
+      socket.emit('toast', `Не хватает снаряжения на складе (пех. снаряд.: ${tpl.eqInf}, бронетехн.: ${tpl.eqArmor}).`);
+      return;
+    }
+
+    c.manpower -= tpl.manpower;
+    c.equipment.infantry -= tpl.eqInf;
+    c.equipment.armor -= tpl.eqArmor;
+
+    const countSame = gameState.divisions.filter(d => d.owner === player.country && d.templateKey === templateKey).length + 1;
+    gameState.divisions.push({
+      id: 'div_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      owner: player.country,
+      templateKey,
+      name: `${countSame}. ${tpl.name}`,
+      region: regId,
+      org: 65,
+      maxOrg: tpl.maxOrg,
+      str: 100,
+      atk: tpl.atk,
+      def: tpl.def,
+      breakthrough: tpl.breakthrough,
+      width: tpl.width,
+      speed: tpl.speed,
+      movingTo: null,
+      progress: 0
+    });
+
+    addLog(gameState, `${c.name}: развёрнута «${countSame}. ${tpl.name}» в регионе ${reg.name}.`);
+    io.emit('stateUpdate', gameState);
+  });
+
+  // Строительство военных заводов, фабрик и укреплений
+  socket.on('buildItem', ({ regId, itemType }) => {
+    const player = gameState.players[socket.id];
+    if (!player) return;
+    const c = gameState.countries[player.country];
+    const reg = gameState.regions[regId];
+    if (!c || !reg || reg.owner !== player.country) return;
+
+    if (itemType === 'milFactory') {
+      if (c.pp < 35) return socket.emit('toast', 'Нужно 35 Политвласти для военного завода.');
+      c.pp -= 35;
+      c.milFactories += 1;
+      reg.milFactories += 1;
+      addLog(gameState, `${c.name} построила военный завод в регионе ${reg.name}.`);
+    } else if (itemType === 'civFactory') {
+      if (c.pp < 30) return socket.emit('toast', 'Нужно 30 Политвласти для фабрики.');
+      c.pp -= 30;
+      c.civFactories += 1;
+      reg.civFactories += 1;
+      addLog(gameState, `${c.name} построила гражданскую фабрику в регионе ${reg.name}.`);
+    } else if (itemType === 'fort') {
+      if (reg.forts >= 5) return socket.emit('toast', 'Достигнут максимум укреплений (5/5).');
+      if (c.pp < 20) return socket.emit('toast', 'Нужно 20 Политвласти для укреплений.');
+      c.pp -= 20;
+      reg.forts += 1;
+      addLog(gameState, `Укрепления в регионе ${reg.name} усилены до уровня ${reg.forts}.`);
+    }
+
+    io.emit('stateUpdate', gameState);
+  });
+
+  // Выбор национального фокуса
+  socket.on('startFocus', (focusId) => {
+    const player = gameState.players[socket.id];
+    if (!player) return;
+    const c = gameState.countries[player.country];
+    const focus = gameState.focuses.find(f => f.id === focusId);
+    if (!c || !focus) return;
+    if (c.completedFocuses.includes(focusId)) return socket.emit('toast', 'Этот фокус уже изучен.');
+    if (c.activeFocus) return socket.emit('toast', 'Уже выполняется другой фокус.');
+    if (c.pp < focus.ppCost) return socket.emit('toast', `Нужно ${focus.ppCost} Политвласти.`);
+
+    c.pp -= focus.ppCost;
+    c.activeFocus = { id: focus.id, daysLeft: focus.days, totalDays: focus.days };
+    addLog(gameState, `${c.name} приступила к фокусу «${focus.title}».`);
+    io.emit('stateUpdate', gameState);
+  });
+
+  // Дипломатия: объявление войны или заключение мира
+  socket.on('declareWar', (targetCode) => {
+    const player = gameState.players[socket.id];
+    if (!player || player.country === targetCode) return;
+    const att = gameState.countries[player.country];
+    const def = gameState.countries[targetCode];
+    if (!att || !def || areAtWar(gameState, player.country, targetCode)) return;
+    if (att.pp < 25) return socket.emit('toast', 'Для объявления войны нужно 25 Политвласти.');
+
+    att.pp -= 25;
+    gameState.wars.push({ attacker: player.country, defender: targetCode });
+    addLog(gameState, `ВОЙНА! ${att.name} объявила войну стране ${def.name}!`);
+    io.emit('stateUpdate', gameState);
+  });
+
+  socket.on('makePeace', (targetCode) => {
+    const player = gameState.players[socket.id];
+    if (!player || player.country === targetCode) return;
+    const idx = gameState.wars.findIndex(
+      w => (w.attacker === player.country && w.defender === targetCode) ||
+           (w.attacker === targetCode && w.defender === player.country)
+    );
+    if (idx !== -1) {
+      gameState.wars.splice(idx, 1);
+      addLog(gameState, `Заключено перемирие между ${gameState.countries[player.country].name} и ${gameState.countries[targetCode].name}.`);
       io.emit('stateUpdate', gameState);
     }
   });
 
-  // Наём новой дивизии
-  socket.on('recruitDivision', ({ country, provId }) => {
-    const c = gameState.countries[country];
-    const prov = gameState.provinces[provId];
-    if (c && prov && prov.owner === country && c.manpower >= 10000) {
-      c.manpower -= 10000;
-      gameState.divisions.push({
-        id: 'div_' + Date.now(),
-        owner: country,
-        name: `${gameState.divisions.length + 1}. Пехотная`,
-        province: provId,
-        org: 50,
-        str: 100,
-        attack: 14,
-        defense: 14,
-        movingTo: null,
-        progress: 0
-      });
-      io.emit('stateUpdate', gameState);
-    }
+  // Ручное сохранение или полный сброс партии
+  socket.on('saveGameManual', () => {
+    saveGame(gameState);
+    socket.emit('toast', 'Партия сохранена на сервере.');
+  });
+
+  socket.on('resetWorld', () => {
+    clearSave();
+    gameState = createInitialState();
+    Object.keys(gameState.players).forEach(k => delete gameState.players[k]);
+    gameState.players[socket.id] = { country: 'DEU', connectedAt: Date.now() };
+    addLog(gameState, 'Мир сброшен к сценарию 1 января 1936 года.');
+    io.emit('stateUpdate', gameState);
+  });
+
+  socket.on('disconnect', () => {
+    delete gameState.players[socket.id];
+    io.emit('stateUpdate', gameState);
   });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+server.listen(PORT, () => console.log(`HoI4 Pro Engine listening on ${PORT}`));
