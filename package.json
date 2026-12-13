@@ -1,7 +1,7 @@
 {
-  "name": "hoi4-pro-multiplayer",
-  "version": "2.0.0",
-  "description": "Deep multiplayer grand strategy engine inspired by Hearts of Iron IV",
+  "name": "roworld-exact-clone",
+  "version": "3.0.0",
+  "description": "Real-time territory conquest multiplayer inspired by RoWorld",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
