@@ -1,13 +1,13 @@
 {
-  "name": "mobile-hoi4-multiplayer",
-  "version": "1.0.0",
-  "description": "Multiplayer grand strategy game",
+  "name": "hoi4-pro-multiplayer",
+  "version": "2.0.0",
+  "description": "Deep multiplayer grand strategy engine inspired by Hearts of Iron IV",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "express": "^4.18.2",
-    "socket.io": "^4.7.2"
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
   }
 }
