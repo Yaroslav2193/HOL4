@@ -3,66 +3,68 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Mobile HoI4 Online</title>
-  <style>
-    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-    body { margin: 0; background: #1a202c; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; overflow: hidden; }
-    
-    /* Верхняя панель в стиле HoI4 */
-    #topbar {
-      position: fixed; top: 0; left: 0; right: 0; height: 54px;
-      background: linear-gradient(180deg, #2d3748 0%, #1a202c 100%);
-      border-bottom: 2px solid #4a5568;
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0 10px; z-index: 10; font-size: 13px;
-    }
-    select, button {
-      background: #2d3748; color: #fff; border: 1px solid #718096;
-      padding: 6px 10px; border-radius: 4px; font-size: 13px; font-weight: bold;
-    }
-    button:active { background: #4a5568; }
-    .active-speed { border-color: #ecc94b; color: #ecc94b; }
-    
-    /* Карта */
-    #mapCanvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
-
-    /* Нижняя панель управления */
-    #bottombar {
-      position: fixed; bottom: 0; left: 0; right: 0;
-      background: rgba(26, 32, 44, 0.95); border-top: 2px solid #4a5568;
-      padding: 10px; display: flex; justify-content: space-between; align-items: center;
-      font-size: 13px;
-    }
-  </style>
+  <title>HoI4 Pro — Стратегия 1936</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 
-  <div id="topbar">
-    <div>
-      <select id="countrySelect">
-        <option value="GER">🇩🇪 Германия</option>
-        <option value="SOV">🚩 СССР</option>
-        <option value="POL">🇵🇱 Польша</option>
-      </select>
-      <span id="resources" style="margin-left: 6px; color: #a0aec0;">👥 500k | 🏭 12</span>
+  <header id="top-hud">
+    <div class="hud-row">
+      <div class="nation-picker">
+        <select id="countrySelect">
+          <option value="DEU">🇩🇪 Германия</option>
+          <option value="RUS">🚩 СССР</option>
+          <option value="POL">🇵🇱 Польша</option>
+          <option value="FRA">🇫🇷 Франция</option>
+          <option value="ITA">🇮🇹 Италия</option>
+          <option value="GBR">🇬🇧 Британия</option>
+          <option value="CZE">🇨🇿 Чехословакия</option>
+        </select>
+        <span id="onlineBadge" class="badge-online">1 игрок</span>
+      </div>
+
+      <div class="clock-box">
+        <span id="dateText">1936.01.01 06:00</span>
+        <button id="pauseBtn" class="btn btn-warn">▶ Пуск</button>
+        <button class="btn speed-btn active" data-speed="1">1x</button>
+        <button class="btn speed-btn" data-speed="2">2x</button>
+        <button class="btn speed-btn" data-speed="4">4x</button>
+      </div>
     </div>
 
-    <div style="display: flex; align-items: center; gap: 4px;">
-      <span id="dateDisplay" style="font-variant-numeric: tabular-nums; margin-right: 4px;">1936.01.01</span>
-      <button id="pauseBtn">⏸ Пауза</button>
-      <button class="speedBtn active-speed" data-speed="1">1x</button>
-      <button class="speedBtn" data-speed="3">3x</button>
+    <div class="resources-strip">
+      <div>👑 ПВ: <b id="res-pp">65</b></div>
+      <div>⚖️ Стаб: <b id="res-stab">75%</b></div>
+      <div>🔥 Подд. войны: <b id="res-ws">80%</b></div>
+      <div>👥 Люди: <b id="res-mp">950k</b></div>
+      <div>🪖 Пех. снаряд.: <b id="res-eq-inf">420</b></div>
+      <div>🛡️ Броня: <b id="res-eq-arm">140</b></div>
     </div>
-  </div>
+  </header>
 
-  <canvas id="mapCanvas"></canvas>
+  <div id="toast"></div>
+  <div id="map"></div>
 
-  <div id="bottombar">
-    <div id="statusText">Нажми на свою дивизию, затем на соседний регион для атаки</div>
-    <button id="recruitBtn" style="background: #2b6cb0; border-color: #4299e1;">+ Дивизия (10k)</button>
-  </div>
+  <footer id="bottom-hud">
+    <div id="command-bar">
+      <span id="statusText">Выберите свою дивизию и нажмите на соседний регион</span>
+      <button id="stopOrdersBtn" class="btn btn-danger" style="display:none;">✖ Стоп</button>
+    </div>
+
+    <div id="panel" class="panel"></div>
+
+    <nav class="tabs">
+      <button class="tab" data-tab="army">🪖 Армия</button>
+      <button class="tab" data-tab="build">🏭 Стройка</button>
+      <button class="tab" data-tab="focus">🎯 Фокусы</button>
+      <button class="tab" data-tab="diplo">📜 Дипломатия</button>
+      <button class="tab" data-tab="logs">📰 Сводка</button>
+    </nav>
+  </footer>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/game.js"></script>
+  <script src="/client.js"></script>
 </body>
 </html>
