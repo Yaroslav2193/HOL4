@@ -3,94 +3,80 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Pixel World — Инфраструктура и Захват</title>
+  <title>Pixel World Map</title>
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     body {
-      margin: 0; background: #0c4a6e; color: #f8fafc;
+      margin: 0; background: #0b3c5d; color: #f8fafc;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       overflow: hidden; display: flex; flex-direction: column; height: 100vh;
     }
     header {
-      background: rgba(15, 23, 42, 0.94); border-bottom: 2px solid #0284c7;
+      background: #0f172a; border-bottom: 2px solid #1e293b;
       padding: 6px 8px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px;
-      font-size: 12px; font-weight: 800; z-index: 10;
+      font-size: 12px; font-weight: 800;
     }
-    .pill { background: #1e293b; border: 1px solid #38bdf8; padding: 3px 7px; border-radius: 7px; }
-
-    #mapWrap {
-      position: relative; flex: 1; width: 100%;
-      background: #0284c7; /* Синий океан */
+    .tag { background: #1e293b; border: 1px solid #334155; padding: 3px 7px; border-radius: 6px; }
+    #stage {
+      position: relative; flex: 1; width: 100%; background: #16659a;
       display: flex; align-items: center; justify-content: center; overflow: hidden;
     }
-    canvas {
-      width: 100%; height: 100%; touch-action: none;
-      image-rendering: pixelated; /* Чёткие пиксели территории */
-    }
-
+    canvas { width: 100%; height: 100%; touch-action: none; image-rendering: pixelated; }
     footer {
-      background: rgba(15, 23, 42, 0.96); border-top: 2px solid #0284c7;
-      padding: 6px 8px; z-index: 10;
+      background: #0f172a; border-top: 2px solid #1e293b;
+      padding: 6px 8px;
     }
-    .toolsGrid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 6px; }
-    .subRow { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .grid6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-bottom: 6px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
     button, select, input {
       background: #1e293b; color: #f8fafc; border: 1px solid #475569;
-      border-radius: 7px; padding: 5px 4px; font-size: 11px; font-weight: 800;
+      border-radius: 6px; padding: 5px 4px; font-size: 11px; font-weight: 800;
     }
-    button:active { transform: scale(0.96); }
-    button.activeTool { background: #22c55e; color: #052e16; border-color: #86efac; }
-
-    #drawer {
-      display: none; margin-top: 6px; max-height: 30vh; overflow-y: auto;
-      background: #1e293b; border: 1px solid #38bdf8; border-radius: 8px; padding: 8px; font-size: 12px;
+    button.active { background: #22c55e; color: #052e16; border-color: #86efac; }
+    #panel {
+      display: none; margin-top: 6px; max-height: 28vh; overflow-y: auto;
+      background: #1e293b; border: 1px solid #475569; border-radius: 8px; padding: 8px; font-size: 12px;
     }
-    #drawer.open { display: block; }
-    .rowLine { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid #334155; }
-
-    #logBar { margin-top: 5px; font-size: 11px; color: #bae6fd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #panel.open { display: block; }
+    .line { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid #334155; }
+    #log { margin-top: 5px; font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #toast {
-      position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 2000;
+      position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 2000;
       display: none; background: #dc2626; color: #fff; padding: 7px 14px; border-radius: 8px;
       font-size: 12px; font-weight: 800; max-width: 90vw; text-align: center;
     }
   </style>
 </head>
 <body>
-
   <header>
-    <div>⚔️ <span id="troopsVal">1000</span></div>
-    <div class="pill">💵 $<span id="moneyVal">900</span></div>
-    <div class="pill">📦 <span id="goodsVal">30</span></div>
-    <div class="pill">🔫 Ур.<span id="weaponVal">1</span></div>
-    <div class="pill" id="infraBadge">🛤️ Связей: 0</div>
+    <div>⚔️ <span id="troops">1000</span></div>
+    <div class="tag">💵 $<span id="money">900</span></div>
+    <div class="tag">📦 <span id="goods">25</span></div>
+    <div class="tag">🔫 Ур.<span id="weapon">1</span></div>
+    <div class="tag" id="portInfo">⚓ Порт: Нет</div>
   </header>
 
   <div id="toast"></div>
-  <div id="mapWrap">
-    <canvas id="worldCanvas"></canvas>
-  </div>
+  <div id="stage"><canvas id="mapCanvas"></canvas></div>
 
   <footer>
-    <div class="toolsGrid">
-      <button data-tool="attack" class="activeTool">⚔️ Атака</button>
+    <div class="grid6">
+      <button data-tool="attack" class="active">⚔️ Атака</button>
       <button data-tool="spawn">📍 Спавн</button>
       <button data-tool="city">🏙️ Город</button>
       <button data-tool="factory">🏭 Завод</button>
       <button data-tool="port">⚓ Порт</button>
       <button data-tool="infra">🛤️ Связь</button>
     </div>
-
-    <div class="subRow">
-      <span style="font-size:11px;">Сила: <b id="ratioLabel">45%</b></span>
-      <input id="ratioSlider" type="range" min="15" max="85" step="5" value="45" style="width:95px;">
-      <button id="weapBtn">🔫 Оружие</button>
-      <button id="tradeToggle">⚓ Торг</button>
-      <button id="allyToggle">🤝 Союз</button>
+    <div class="row">
+      <span style="font-size:11px;">Сила: <b id="ratioTxt">45%</b></span>
+      <input id="ratioBar" type="range" min="15" max="85" step="5" value="45" style="width:95px;">
+      <button id="weapUp">🔫 Оружие</button>
+      <button id="openTrade">⚓ Торг</button>
+      <button id="openAlly">🤝 Союз</button>
     </div>
-
-    <div id="drawer"></div>
-    <div id="logBar">Нажми на зелёную сушу, чтобы появиться на маленьком участке!</div>
+    <div id="panel"></div>
+    <div id="log">Нажми на сушу, чтобы появиться на маленьком участке!</div>
   </footer>
 
   <script src="/socket.io/socket.io.js"></script>
