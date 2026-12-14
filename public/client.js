@@ -15,7 +15,6 @@ const map = L.map('map', {
   zoomControl: false
 });
 
-// Чистый тёмный фон океанов без лишних надписей и городов
 L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
   subdomains: 'abcd',
   maxZoom: 19
@@ -23,7 +22,6 @@ L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png'
 
 attacksLayer = L.layerGroup().addTo(map);
 
-// Загружаем контуры стран мира
 fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
   .then(r => r.json())
   .then(data => {
@@ -68,8 +66,7 @@ function getCountryCenter(iso) {
   if (!geoData) return null;
   const feat = geoData.features.find(f => f.id === iso);
   if (!feat) return null;
-  const bounds = L.geoJSON(feat).getBounds();
-  return bounds.getCenter();
+  return L.geoJSON(feat).getBounds().getCenter();
 }
 
 function renderAll() {
@@ -92,16 +89,15 @@ function renderAll() {
   seaBadge.style.borderColor = hasSea ? '#38bdf8' : '#475569';
   seaBadge.style.color = hasSea ? '#38bdf8' : '#94a3b8';
 
-  // Верхний баннер фазы спавна или победы
   if (state.phase === 'SPAWN') {
     spawnBanner.style.display = 'block';
     const picked = myTerrs[0];
     spawnBanner.textContent = picked
-      ? `⏳ Старт через ${Math.ceil(state.spawnTimer)}с · Выбрана: ${picked.name} (можно сменить кликом)`
+      ? `⏳ Старт через ${Math.ceil(state.spawnTimer)}с · Выбрана: ${picked.name}`
       : `⏳ Нажми на любую страну на карте, чтобы появиться (${Math.ceil(state.spawnTimer)}с)`;
   } else if (state.phase === 'ENDED' && state.winner) {
     spawnBanner.style.display = 'block';
-    spawnBanner.textContent = `🏆 Победитель: ${state.winner.name} (${state.winner.pct}% мира)! Нажми «Новый раунд»`;
+    spawnBanner.textContent = `🏆 Победитель: ${state.winner.name} (${state.winner.pct}% мира)!`;
   } else {
     spawnBanner.style.display = 'none';
   }
@@ -110,7 +106,7 @@ function renderAll() {
     document.getElementById('logLine').textContent = state.logs[0];
   }
 
-  // Отрисовка контуров стран (без городов и лишних меток)
+  // Контуры стран
   if (geoData) {
     if (countriesLayer) map.removeLayer(countriesLayer);
 
@@ -120,10 +116,8 @@ function renderAll() {
         const terr = state.territories[feature.id];
         const owner = terr.ownerId ? state.factions[terr.ownerId] : null;
         return {
-          // Нейтральные страны — единый тёмно-серый тон, занятые — цвет игрока или бота
           fillColor: owner ? owner.color : '#1e293b',
-          fillOpacity: owner ? 0.65 : 0.35,
-          // Единый строгий контур границ стран (не разноцветный)
+          fillOpacity: owner ? 0.62 : 0.35,
           color: '#64748b',
           weight: 1.5,
           opacity: 0.9
@@ -142,21 +136,71 @@ function renderAll() {
     }).addTo(map);
   }
 
-  // Линии активных наступлений (сухопутные — сплошные, морские высадки — пунктир)
+  // Визуализация наступления: линия продвижения + шкала захвата и силы бойцов на цели
   attacksLayer.clearLayers();
   if (geoData && Array.isArray(state.activeAttacks)) {
     state.activeAttacks.forEach(atk => {
-      if (!atk.fromIso || !atk.toIso) return;
-      const fromPt = getCountryCenter(atk.fromIso);
-      const toPt = getCountryCenter(atk.toIso);
       const attacker = state.factions[atk.attackerId];
-      if (!fromPt || !toPt || !attacker) return;
+      const target = state.territories[atk.toIso];
+      if (!attacker || !target) return;
 
-      L.polyline([fromPt, toPt], {
+      const toPt = getCountryCenter(atk.toIso);
+      if (!toPt) return;
+
+      const fromPt = atk.fromIso ? getCountryCenter(atk.fromIso) : null;
+      const pctInt = Math.round(atk.capturePct || 0);
+
+      if (fromPt) {
+        // Фактическая точка продвижения наступления по траектории от базы к цели
+        const t = Math.min(1, Math.max(0.05, atk.capturePct / 100));
+        const frontLat = fromPt.lat + (toPt.lat - fromPt.lat) * t;
+        const frontLng = fromPt.lng + (toPt.lng - fromPt.lng) * t;
+
+        L.polyline([fromPt, [frontLat, frontLng]], {
+          color: attacker.color,
+          weight: 4,
+          opacity: 0.95,
+          dashArray: atk.isNaval ? '6, 6' : null
+        }).addTo(attacksLayer);
+      }
+
+      // Кольцо-индикатор захвата на целевой стране (растёт по мере захвата)
+      const radiusPx = 12 + (pctInt / 100) * 22;
+      L.circleMarker(toPt, {
+        radius: radiusPx,
         color: attacker.color,
-        weight: 3,
-        opacity: 0.9,
-        dashArray: atk.isNaval ? '6, 6' : null
+        fillColor: attacker.color,
+        fillOpacity: 0.28 + (pctInt / 100) * 0.45,
+        weight: 2.5,
+        interactive: false
+      }).addTo(attacksLayer);
+
+      // Карточка боя: ваши бойцы против обороны и % захвата
+      const badgeHtml = `
+        <div style="
+          background: rgba(9, 13, 22, 0.92);
+          border: 2px solid ${attacker.color};
+          color: #fff;
+          border-radius: 6px;
+          padding: 2px 6px;
+          font-size: 10px;
+          font-weight: 800;
+          white-space: nowrap;
+          text-align: center;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.8);
+          pointer-events: none;
+        ">
+          <div>${atk.isNaval ? '🚢' : '⚔️'} ${atk.attackingTroops} vs 🛡️ ${target.garrison}</div>
+          <div style="width:100%;height:4px;background:#334155;border-radius:2px;margin-top:2px;overflow:hidden;">
+            <div style="width:${pctInt}%;height:100%;background:${attacker.color};"></div>
+          </div>
+          <div style="font-size:9px;color:#fde047;">${pctInt}%</div>
+        </div>
+      `;
+
+      L.marker(toPt, {
+        icon: L.divIcon({ html: badgeHtml, className: '', iconSize: [110, 36] }),
+        interactive: false
       }).addTo(attacksLayer);
     });
   }
