@@ -9,9 +9,7 @@ const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Карта стран мира с реальными ISO-кодами, сухопутными соседями и выходом к морю (coastal)
 const WORLD_COUNTRIES = {
-  // Северная и Южная Америка
   CAN: { name: 'Канада', coastal: true, neighbors: ['USA'] },
   USA: { name: 'США', coastal: true, neighbors: ['CAN', 'MEX'] },
   MEX: { name: 'Мексика', coastal: true, neighbors: ['USA', 'COL'] },
@@ -20,34 +18,32 @@ const WORLD_COUNTRIES = {
   BRA: { name: 'Бразилия', coastal: true, neighbors: ['COL', 'PER', 'ARG'] },
   ARG: { name: 'Аргентина', coastal: true, neighbors: ['PER', 'BRA'] },
 
-  // Европа
-  GBR: { name: 'Великобритания', coastal: true, neighbors: [] }, // Остров — только через море!
-  ISL: { name: 'Исландия', coastal: true, neighbors: [] },       // Остров — только через море!
+  GBR: { name: 'Великобритания', coastal: true, neighbors: [] },
+  ISL: { name: 'Исландия', coastal: true, neighbors: [] },
   ESP: { name: 'Испания', coastal: true, neighbors: ['FRA'] },
   FRA: { name: 'Франция', coastal: true, neighbors: ['ESP', 'DEU', 'ITA', 'CHE'] },
-  CHE: { name: 'Швейцария', coastal: false, neighbors: ['FRA', 'DEU', 'ITA', 'AUT'] }, // Без выхода к морю!
+  CHE: { name: 'Швейцария', coastal: false, neighbors: ['FRA', 'DEU', 'ITA', 'AUT'] },
   ITA: { name: 'Италия', coastal: true, neighbors: ['FRA', 'CHE', 'AUT'] },
-  AUT: { name: 'Австрия', coastal: false, neighbors: ['CHE', 'ITA', 'DEU', 'CZE', 'HUN'] }, // Без выхода к морю!
+  AUT: { name: 'Австрия', coastal: false, neighbors: ['CHE', 'ITA', 'DEU', 'CZE', 'HUN'] },
   DEU: { name: 'Германия', coastal: true, neighbors: ['FRA', 'CHE', 'AUT', 'CZE', 'POL', 'DNK'] },
   DNK: { name: 'Дания', coastal: true, neighbors: ['DEU', 'SWE'] },
   NOR: { name: 'Норвегия', coastal: true, neighbors: ['SWE', 'FIN'] },
   SWE: { name: 'Швеция', coastal: true, neighbors: ['DNK', 'NOR', 'FIN'] },
   FIN: { name: 'Финляндия', coastal: true, neighbors: ['NOR', 'SWE', 'RUS'] },
-  CZE: { name: 'Чехия', coastal: false, neighbors: ['DEU', 'AUT', 'POL', 'SVK'] }, // Без выхода к морю!
-  SVK: { name: 'Словакия', coastal: false, neighbors: ['CZE', 'POL', 'UKR', 'HUN'] }, // Без выхода к морю!
-  HUN: { name: 'Венгрия', coastal: false, neighbors: ['AUT', 'SVK', 'UKR', 'ROU', 'SRB'] }, // Без выхода к морю!
+  CZE: { name: 'Чехия', coastal: false, neighbors: ['DEU', 'AUT', 'POL', 'SVK'] },
+  SVK: { name: 'Словакия', coastal: false, neighbors: ['CZE', 'POL', 'UKR', 'HUN'] },
+  HUN: { name: 'Венгрия', coastal: false, neighbors: ['AUT', 'SVK', 'UKR', 'ROU', 'SRB'] },
   POL: { name: 'Польша', coastal: true, neighbors: ['DEU', 'CZE', 'SVK', 'UKR', 'BLR', 'LTU'] },
   LTU: { name: 'Литва', coastal: true, neighbors: ['POL', 'BLR', 'LVA', 'RUS'] },
   LVA: { name: 'Латвия', coastal: true, neighbors: ['LTU', 'BLR', 'EST', 'RUS'] },
   EST: { name: 'Эстония', coastal: true, neighbors: ['LVA', 'RUS'] },
-  BLR: { name: 'Беларусь', coastal: false, neighbors: ['POL', 'LTU', 'LVA', 'RUS', 'UKR'] }, // Без выхода к морю!
+  BLR: { name: 'Беларусь', coastal: false, neighbors: ['POL', 'LTU', 'LVA', 'RUS', 'UKR'] },
   UKR: { name: 'Украина', coastal: true, neighbors: ['POL', 'SVK', 'HUN', 'ROU', 'BLR', 'RUS'] },
   ROU: { name: 'Румыния', coastal: true, neighbors: ['HUN', 'UKR', 'SRB', 'BGR'] },
-  SRB: { name: 'Сербия', coastal: false, neighbors: ['HUN', 'ROU', 'BGR', 'GRC'] }, // Без выхода к морю!
+  SRB: { name: 'Сербия', coastal: false, neighbors: ['HUN', 'ROU', 'BGR', 'GRC'] },
   BGR: { name: 'Болгария', coastal: true, neighbors: ['ROU', 'SRB', 'GRC', 'TUR'] },
   GRC: { name: 'Греция', coastal: true, neighbors: ['SRB', 'BGR', 'TUR'] },
 
-  // Евразия и Ближний Восток
   RUS: { name: 'Россия', coastal: true, neighbors: ['FIN', 'EST', 'LVA', 'LTU', 'BLR', 'UKR', 'GEO', 'KAZ', 'CHN', 'MNG'] },
   GEO: { name: 'Грузия', coastal: true, neighbors: ['RUS', 'TUR'] },
   TUR: { name: 'Турция', coastal: true, neighbors: ['BGR', 'GRC', 'GEO', 'IRQ', 'SYR'] },
@@ -62,9 +58,8 @@ const WORLD_COUNTRIES = {
   IND: { name: 'Индия', coastal: true, neighbors: ['PAK', 'CHN'] },
   MNG: { name: 'Монголия', coastal: false, neighbors: ['RUS', 'CHN'] },
   CHN: { name: 'Китай', coastal: true, neighbors: ['RUS', 'KAZ', 'MNG', 'IND'] },
-  JPN: { name: 'Япония', coastal: true, neighbors: [] }, // Остров — только через море!
+  JPN: { name: 'Япония', coastal: true, neighbors: [] },
 
-  // Африка и Океания
   EGY: { name: 'Египет', coastal: true, neighbors: ['SYR', 'SAU', 'LBY', 'SDN'] },
   LBY: { name: 'Ливия', coastal: true, neighbors: ['EGY', 'DZA', 'SDN'] },
   DZA: { name: 'Алжир', coastal: true, neighbors: ['LBY', 'MAR'] },
@@ -73,7 +68,7 @@ const WORLD_COUNTRIES = {
   ETH: { name: 'Эфиопия', coastal: false, neighbors: ['SDN', 'KEN'] },
   KEN: { name: 'Кения', coastal: true, neighbors: ['ETH', 'ZAF'] },
   ZAF: { name: 'ЮАР', coastal: true, neighbors: ['KEN'] },
-  AUS: { name: 'Австралия', coastal: true, neighbors: [] } // Континент-остров — только через море!
+  AUS: { name: 'Австралия', coastal: true, neighbors: [] }
 };
 
 const BOT_PALETTE = [
@@ -81,7 +76,6 @@ const BOT_PALETTE = [
   '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef',
   '#ec4899', '#f43f5e', '#14b8a6', '#eab308', '#22c55e'
 ];
-
 const PLAYER_COLORS = ['#00f5d4', '#ffbe0b', '#ff006e', '#8338ec', '#3a86ff', '#fb5607'];
 
 let state = null;
@@ -94,19 +88,20 @@ function createNewMatch() {
       name: meta.name,
       coastal: meta.coastal,
       neighbors: meta.neighbors,
-      ownerId: null,     // null = нейтральная земля до старта или пустая территория
-      garrison: 250      // Начальный гарнизон нейтральной страны
+      ownerId: null,
+      garrison: 250
     };
   }
 
   return {
-    phase: 'SPAWN',      // 'SPAWN' (15 сек) -> 'PLAYING' -> 'ENDED'
+    phase: 'SPAWN',
     spawnTimer: 15,
     winner: null,
-    factions: {},        // factionId -> { id, name, color, isBot, troops }
+    factions: {},
     territories,
-    activeAttacks: [],   // { id, fromIso, toIso, attackerId, power, progress, isNaval }
-    logs: ['Фаза выбора позиции (15 сек): нажми на любую страну на карте, чтобы появиться там!']
+    // Каждый активный захват идёт понемногу (capturePct от 0 до 100) с реальным расчётом сил обеих сторон
+    activeAttacks: [],
+    logs: ['15 сек на выбор страны: нажми на любую страну на карте!']
   };
 }
 
@@ -117,39 +112,31 @@ function addLog(text) {
   if (state.logs.length > 20) state.logs.length = 20;
 }
 
-// Проверка: есть ли у фракции выход к морю (хотя бы одна прибрежная страна)
 function factionHasSeaAccess(factionId) {
-  return Object.values(state.territories).some(
-    t => t.ownerId === factionId && t.coastal === true
-  );
+  return Object.values(state.territories).some(t => t.ownerId === factionId && t.coastal);
 }
 
-// Проверка: граничит ли страна targetIso по суше хотя бы с одной страной фракции factionId
 function factionBordersByLand(factionId, targetIso) {
   const target = state.territories[targetIso];
   if (!target) return false;
   return target.neighbors.some(nIso => state.territories[nIso]?.ownerId === factionId);
 }
 
-// Заполнение свободных стран разноцветными ботами после истечения 15 секунд
 function spawnBotsOnRemainingLand() {
   const freeIsos = Object.keys(state.territories).filter(iso => !state.territories[iso].ownerId);
-  // Перемешиваем свободные страны
   for (let i = freeIsos.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [freeIsos[i], freeIsos[j]] = [freeIsos[j], freeIsos[i]];
   }
 
-  // Спавним ~24 разноцветных бота по миру, остальные оставляем нейтральными буферами
   const botsCount = Math.min(24, Math.floor(freeIsos.length * 0.7));
   for (let i = 0; i < botsCount; i++) {
     const iso = freeIsos[i];
     const botId = 'bot_' + (i + 1);
-    const color = BOT_PALETTE[i % BOT_PALETTE.length];
     state.factions[botId] = {
       id: botId,
       name: `Бот (${state.territories[iso].name})`,
-      color,
+      color: BOT_PALETTE[i % BOT_PALETTE.length],
       isBot: true,
       troops: 1200
     };
@@ -161,33 +148,40 @@ function spawnBotsOnRemainingLand() {
 function launchAttack(attackerId, targetIso, sendRatio = 0.4) {
   const attacker = state.factions[attackerId];
   const target = state.territories[targetIso];
-  if (!attacker || !target || target.ownerId === attackerId) return { ok: false, msg: 'Нельзя атаковать свою территорию' };
+  if (!attacker || !target || target.ownerId === attackerId) {
+    return { ok: false, msg: 'Нельзя атаковать свою территорию' };
+  }
+
+  // Не дублируем атаку той же фракции на тот же регион — усиливаем текущий штурм
+  const existing = state.activeAttacks.find(a => a.attackerId === attackerId && a.toIso === targetIso);
+  const ratio = Math.max(0.1, Math.min(0.9, Number(sendRatio) || 0.4));
+  const sentTroops = Math.floor(attacker.troops * ratio);
+  if (sentTroops < 50) {
+    return { ok: false, msg: 'Недостаточно бойцов для атаки!' };
+  }
 
   const byLand = factionBordersByLand(attackerId, targetIso);
   let isNaval = false;
 
   if (!byLand) {
-    // Сухопутной границы нет — проверяем возможность морского захвата
     if (!factionHasSeaAccess(attackerId)) {
-      return { ok: false, msg: 'Нет сухопутной границы и нет выхода к морю! Сначала выйди к побережью.' };
+      return { ok: false, msg: 'Нет сухопутной границы и нет выхода к морю!' };
     }
     if (!target.coastal) {
-      return { ok: false, msg: 'Эта страна внутри континента и не имеет выхода к морю — высадка невозможна!' };
+      return { ok: false, msg: 'Внутренняя страна без выхода к морю — морской десант невозможен!' };
     }
     isNaval = true;
   }
 
-  const ratio = Math.max(0.1, Math.min(0.9, Number(sendRatio) || 0.4));
-  const sentTroops = Math.floor(attacker.troops * ratio);
-  if (sentTroops < 50) {
-    return { ok: false, msg: 'Недостаточно войск для наступления!' };
-  }
-
   attacker.troops -= sentTroops;
 
-  // Находим исходную страну для отрисовки стрелки/линии наступления
-  const fromTerr = Object.values(state.territories).find(t =>
-    t.ownerId === attackerId && (byLand ? target.neighbors.includes(t.iso) : t.coastal)
+  if (existing) {
+    existing.attackingTroops += sentTroops;
+    return { ok: true };
+  }
+
+  const fromTerr = Object.values(state.territories).find(
+    t => t.ownerId === attackerId && (byLand ? target.neighbors.includes(t.iso) : t.coastal)
   );
 
   state.activeAttacks.push({
@@ -195,23 +189,23 @@ function launchAttack(attackerId, targetIso, sendRatio = 0.4) {
     fromIso: fromTerr ? fromTerr.iso : null,
     toIso: targetIso,
     attackerId,
-    power: sentTroops,
-    progress: 0,
+    attackingTroops: sentTroops,
+    capturePct: 0, // Постепенный захват от 0 до 100%
     isNaval
   });
 
   return { ok: true };
 }
 
-// Главный тик сервера (каждые 500 мс)
+// Тик каждые 250 мс для плавной визуализации наступления и боя
 setInterval(() => {
   if (state.phase === 'SPAWN') {
-    state.spawnTimer -= 0.5;
+    state.spawnTimer -= 0.25;
     if (state.spawnTimer <= 0) {
       state.spawnTimer = 0;
       state.phase = 'PLAYING';
       spawnBotsOnRemainingLand();
-      addLog('Время вышло! Разноцветные боты заняли страны — игра началась!');
+      addLog('Время вышло! Разноцветные боты заняли страны — начинаем захват!');
     }
     io.emit('stateUpdate', state);
     return;
@@ -219,25 +213,31 @@ setInterval(() => {
 
   if (state.phase !== 'PLAYING') return;
 
-  // 1. Прирост войск у всех игроков и ботов (зависит от числа захваченных стран)
+  // 1. Прирост войск каждые 4 тика (~1 сек)
+  if (!state._tickCounter) state._tickCounter = 0;
+  state._tickCounter += 1;
+
   const ownedCounts = {};
   Object.values(state.territories).forEach(t => {
     if (t.ownerId) {
       ownedCounts[t.ownerId] = (ownedCounts[t.ownerId] || 0) + 1;
-      if (t.garrison < 1500) t.garrison += 15;
+      if (state._tickCounter % 4 === 0 && t.garrison < 1500) {
+        t.garrison += 15;
+      }
     }
   });
 
-  Object.values(state.factions).forEach(f => {
-    const lands = ownedCounts[f.id] || 0;
-    if (lands > 0) {
-      // Базовый прирост + бонус за территории + проценты (как в Territorial.io)
-      const interest = Math.floor(f.troops * 0.015);
-      f.troops += 60 + lands * 45 + interest;
-    }
-  });
+  if (state._tickCounter % 4 === 0) {
+    Object.values(state.factions).forEach(f => {
+      const lands = ownedCounts[f.id] || 0;
+      if (lands > 0) {
+        const interest = Math.floor(f.troops * 0.015);
+        f.troops += 60 + lands * 45 + interest;
+      }
+    });
+  }
 
-  // 2. Обработка активных захватов (по суше быстрее, по морю чуть медленнее)
+  // 2. Постепенное наступление и бой по численности бойцов
   for (let i = state.activeAttacks.length - 1; i >= 0; i--) {
     const atk = state.activeAttacks[i];
     const attacker = state.factions[atk.attackerId];
@@ -248,42 +248,52 @@ setInterval(() => {
       continue;
     }
 
-    const stepSpeed = atk.isNaval ? 18 : 30;
-    atk.progress += stepSpeed;
+    // Если бойцов в атакующем отряде больше, чем гарнизон — фронт движется вперёд (capturePct растёт)
+    // Если бойцов меньше — атакующий несёт потери, а прогресс захвата падает (атака может проиграть!)
+    const defPower = Math.max(1, target.garrison);
+    const ratioPower = atk.attackingTroops / defPower;
 
-    if (atk.progress >= 100) {
-      const defender = target.ownerId ? state.factions[target.ownerId] : null;
-      // Сила обороны = гарнизон региона + часть пула войск защитника
-      const defenderPoolShare = defender ? Math.floor(defender.troops * 0.25) : 0;
-      const totalDefense = target.garrison + defenderPoolShare;
+    if (atk.attackingTroops > target.garrison) {
+      // Наступаем: часть атакующих бойцов тратится на продавливание обороны
+      const stepPct = Math.min(8, Math.max(1.2, (ratioPower - 0.85) * 3.2)) * (atk.isNaval ? 0.75 : 1);
+      atk.capturePct = Math.min(100, atk.capturePct + stepPct);
 
-      if (atk.power > totalDefense) {
-        const survivors = Math.max(50, atk.power - totalDefense);
-        if (defender) {
-          defender.troops = Math.max(0, defender.troops - defenderPoolShare);
-        }
+      const defLoss = Math.max(10, Math.floor(atk.attackingTroops * 0.08));
+      const atkLoss = Math.max(8, Math.floor(target.garrison * 0.06));
+      target.garrison = Math.max(0, target.garrison - defLoss);
+      atk.attackingTroops = Math.max(0, atk.attackingTroops - atkLoss);
+
+      if (atk.capturePct >= 100) {
+        const prevOwner = target.ownerId ? state.factions[target.ownerId]?.name : 'Нейтралы';
         target.ownerId = atk.attackerId;
-        target.garrison = Math.min(800, Math.floor(survivors * 0.4));
-        attacker.troops += Math.floor(survivors * 0.6);
+        target.garrison = Math.max(100, Math.floor(atk.attackingTroops * 0.5));
+        attacker.troops += Math.floor(atk.attackingTroops * 0.5);
 
-        if (!attacker.isBot || (defender && !defender.isBot)) {
-          addLog(`${atk.isNaval ? '🚢 Высадка:' : '⚔️ Захват:'} ${attacker.name} занял ${target.name}!`);
+        if (!attacker.isBot) {
+          addLog(`⚔️ ${attacker.name} захватил ${target.name} (у ${prevOwner})!`);
         }
-      } else {
-        // Атака отбита
-        const remainingDef = Math.max(50, totalDefense - atk.power);
-        target.garrison = Math.min(1000, remainingDef);
-        if (defender && defenderPoolShare > 0) {
-          defender.troops = Math.max(0, defender.troops - Math.floor(atk.power * 0.5));
-        }
+        state.activeAttacks.splice(i, 1);
       }
+    } else {
+      // Бойцов меньше или оборона сильнее: теряем бойцов и откатываем прогресс захвата
+      const atkLoss = Math.max(15, Math.floor(target.garrison * 0.1));
+      const defLoss = Math.max(5, Math.floor(atk.attackingTroops * 0.05));
+      atk.attackingTroops -= atkLoss;
+      target.garrison = Math.max(50, target.garrison - defLoss);
+      atk.capturePct = Math.max(0, atk.capturePct - 4.5);
 
-      state.activeAttacks.splice(i, 1);
+      // Поражение в сражении: все бойцы наступления полегли или прогресс обнулился при нехватке сил
+      if (atk.attackingTroops <= 0 || (atk.capturePct <= 0 && atk.attackingTroops < target.garrison * 0.5)) {
+        if (!attacker.isBot) {
+          addLog(`💀 Поражение в бою за ${target.name}: не хватило бойцов против обороны (${target.garrison})!`);
+        }
+        state.activeAttacks.splice(i, 1);
+      }
     }
   }
 
-  // 3. Действия разноцветных ботов
-  if (Math.random() < 0.65) {
+  // 3. Действия ботов
+  if (state._tickCounter % 4 === 0 && Math.random() < 0.65) {
     const bots = Object.values(state.factions).filter(f => f.isBot && (ownedCounts[f.id] || 0) > 0);
     if (bots.length > 0) {
       const bot = bots[Math.floor(Math.random() * bots.length)];
@@ -295,7 +305,6 @@ setInterval(() => {
             if (state.territories[nIso]?.ownerId !== bot.id) candidates.add(nIso);
           });
         });
-        // Если у бота есть выход к морю, иногда пробует морскую высадку
         if (candidates.size === 0 && factionHasSeaAccess(bot.id)) {
           Object.values(state.territories).forEach(t => {
             if (t.coastal && t.ownerId !== bot.id) candidates.add(t.iso);
@@ -303,14 +312,13 @@ setInterval(() => {
         }
         const list = Array.from(candidates);
         if (list.length > 0) {
-          const targetIso = list[Math.floor(Math.random() * list.length)];
-          launchAttack(bot.id, targetIso, 0.35);
+          launchAttack(bot.id, list[Math.floor(Math.random() * list.length)], 0.35);
         }
       }
     }
   }
 
-  // 4. Проверка победы (если кто-то захватил 80% стран)
+  // 4. Победа при захвате 80% стран
   const totalCountries = Object.keys(state.territories).length;
   for (const [fId, cnt] of Object.entries(ownedCounts)) {
     if (cnt / totalCountries >= 0.8) {
@@ -323,7 +331,7 @@ setInterval(() => {
   }
 
   io.emit('stateUpdate', state);
-}, 500);
+}, 250);
 
 io.on('connection', (socket) => {
   const playerIdx = Object.values(state.factions).filter(f => !f.isBot).length;
@@ -340,22 +348,20 @@ io.on('connection', (socket) => {
   socket.emit('playerInit', { playerId: socket.id, state });
   io.emit('stateUpdate', state);
 
-  // Выбор точки спавна в течение первых 15 секунд
   socket.on('chooseSpawn', (iso) => {
     const terr = state.territories[iso];
     const me = state.factions[socket.id];
     if (!terr || !me) return;
 
     if (state.phase !== 'SPAWN') {
-      socket.emit('toast', 'Время выбора стартовой точки уже закончилось!');
+      socket.emit('toast', 'Время выбора страны (15с) уже вышло!');
       return;
     }
     if (terr.ownerId && terr.ownerId !== socket.id) {
-      socket.emit('toast', 'Эту страну уже занял другой игрок!');
+      socket.emit('toast', 'Эта страна уже занята!');
       return;
     }
 
-    // Освобождаем прошлую выбранную точку, если игрок передумал в рамках 15 секунд
     Object.values(state.territories).forEach(t => {
       if (t.ownerId === socket.id) {
         t.ownerId = null;
@@ -365,24 +371,20 @@ io.on('connection', (socket) => {
 
     terr.ownerId = socket.id;
     terr.garrison = 800;
-    socket.emit('toast', `Точка появления выбрана: ${terr.name}. Ожидайте старта...`);
+    socket.emit('toast', `Точка появления: ${terr.name}`);
     io.emit('stateUpdate', state);
   });
 
-  // Захват территории (по суше или через море при наличии выхода к морю)
   socket.on('attackCountry', ({ targetIso, ratio }) => {
     if (state.phase !== 'PLAYING') {
-      socket.emit('toast', 'Дождитесь окончания 15-секундного отсчёта старта!');
+      socket.emit('toast', 'Дождитесь окончания 15-секундного отсчёта!');
       return;
     }
     const res = launchAttack(socket.id, targetIso, ratio);
-    if (!res.ok) {
-      socket.emit('toast', res.msg);
-    }
+    if (!res.ok) socket.emit('toast', res.msg);
     io.emit('stateUpdate', state);
   });
 
-  // Перезапуск раунда (новый 15-секундный таймер спавна)
   socket.on('newRound', () => {
     const oldPlayers = Object.values(state.factions).filter(f => !f.isBot);
     state = createNewMatch();
@@ -399,4 +401,4 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Territorial RoWorld server running on ${PORT}`));
+server.listen(PORT, () => console.log(`Server running on ${PORT}`));
