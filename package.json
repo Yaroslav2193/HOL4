@@ -1,7 +1,7 @@
 {
-  "name": "roworld-territorial-multiplayer",
-  "version": "4.0.0",
-  "description": "Territorial/RoWorld style multiplayer conquest with land & sea expansion",
+  "name": "roworld-frontline-war",
+  "version": "5.0.0",
+  "description": "Small-territory start, live map advance, ports trade, alliances, and weapon-based battles",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
