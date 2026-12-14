@@ -3,77 +3,82 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>RoWorld Conquest</title>
+  <title>Frontline Conquest</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     body { margin: 0; background: #090d16; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
-    #map { width: 100vw; height: 100vh; z-index: 1; background: #0b1322; }
+    #map { width: 100vw; height: 100vh; z-index: 1; background: #0c1424; }
     .leaflet-control-attribution { display: none; }
 
-    #hudTop {
+    #topBar {
       position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
-      background: rgba(9, 13, 22, 0.9); border-bottom: 1px solid #334155;
-      padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      font-size: 13px;
+      background: rgba(9, 13, 22, 0.92); border-bottom: 1px solid #334155;
+      padding: 7px 10px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px;
+      font-size: 12px; font-weight: 700;
     }
-    .colorDot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; margin-right: 5px; border: 1px solid #fff; }
-    .pill { background: #1e293b; border: 1px solid #475569; padding: 4px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
-    button {
-      background: #2563eb; color: #fff; border: none; border-radius: 6px;
-      padding: 6px 10px; font-size: 12px; font-weight: 700;
+    .statPill { background: #1e293b; border: 1px solid #475569; padding: 3px 7px; border-radius: 6px; }
+
+    #bottomBar {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000;
+      background: rgba(9, 13, 22, 0.95); border-top: 1px solid #334155;
+      padding: 7px 10px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    button, select, input {
+      background: #1e293b; color: #f8fafc; border: 1px solid #475569;
+      border-radius: 6px; padding: 6px 8px; font-size: 12px; font-weight: 700;
     }
     button:active { transform: scale(0.96); }
+    .btnAct { background: #2563eb; border-color: #3b82f6; }
+    .btnSpawn.active { background: #eab308; color: #090d16; border-color: #facc15; }
 
-    #spawnBanner {
-      position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 1000;
-      background: rgba(234, 179, 8, 0.95); color: #090d16; padding: 8px 14px;
-      border-radius: 8px; font-weight: 800; font-size: 13px; text-align: center;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.6); max-width: 92vw;
+    #drawer {
+      display: none; margin-top: 6px; max-height: 36vh; overflow-y: auto;
+      background: #1e293b; border: 1px solid #475569; border-radius: 6px; padding: 8px; font-size: 12px;
     }
+    #drawer.open { display: block; }
+    .itemLine { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #334155; }
 
-    #hudBottom {
-      position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000;
-      background: rgba(9, 13, 22, 0.94); border-top: 1px solid #334155;
-      padding: 8px 12px;
-    }
-    .sliderRow { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 700; }
-    input[type=range] { flex: 1; accent-color: #3b82f6; }
-    #logLine { margin-top: 5px; font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
+    #logText { font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #toast {
-      position: fixed; top: 96px; left: 50%; transform: translateX(-50%); z-index: 2000;
-      display: none; background: rgba(220, 38, 38, 0.95); color: #fff;
-      padding: 8px 14px; border-radius: 6px; font-size: 12px; font-weight: 700;
-      max-width: 90vw; text-align: center;
+      position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 2000;
+      display: none; background: #dc2626; color: #fff; padding: 7px 14px; border-radius: 6px;
+      font-size: 12px; font-weight: 700; max-width: 90vw; text-align: center;
     }
   </style>
 </head>
 <body>
 
-  <div id="hudTop">
+  <div id="topBar">
     <div>
-      <span id="myColorDot" class="colorDot"></span>
-      <b>⚔️ <span id="troopsVal">1500</span></b>
-      <span class="pill" style="margin-left:6px;">🌍 <span id="landPct">0%</span></span>
+      <span id="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#3b82f6;margin-right:4px;"></span>
+      ⚔️ <span id="troops">1000</span>
     </div>
-    <div style="display:flex; align-items:center; gap:6px;">
-      <span id="seaBadge" class="pill">⚓ Море: Нет</span>
-      <button id="newRoundBtn">🔄 Новый раунд</button>
-    </div>
+    <div class="statPill">💵 $<span id="money">1500</span></div>
+    <div class="statPill">📦 <span id="goods">40</span></div>
+    <div class="statPill">🔫 Ур.<span id="weapon">1</span></div>
+    <div class="statPill" id="portStatus">⚓ Порт: Нет</div>
   </div>
 
-  <div id="spawnBanner">⏳ Нажми на любую страну, чтобы появиться (15с)</div>
   <div id="toast"></div>
   <div id="map"></div>
 
-  <div id="hudBottom">
-    <div class="sliderRow">
-      <span>Сила атаки: <b id="ratioLabel" style="color:#60a5fa;">40%</b></span>
-      <input id="ratioSlider" type="range" min="10" max="90" step="5" value="40">
+  <div id="bottomBar">
+    <div class="row">
+      <button id="spawnModeBtn" class="btnSpawn">📍 Точка спавна</button>
+      <span style="font-size:11px;">Натиск: <b id="ratioText">45%</b></span>
+      <input id="ratioSlider" type="range" min="15" max="90" step="5" value="45" style="width:110px;">
     </div>
-    <div id="logLine">Нажми на соседнюю страну для сухопутного захвата или на прибрежную через море</div>
+    <div class="grid3">
+      <button data-pane="build" class="btnAct">🏙️ Стройка/Оружие</button>
+      <button data-pane="trade" class="btnAct">⚓ Торговля</button>
+      <button data-pane="diplo" class="btnAct">🤝 Переговоры</button>
+    </div>
+    <div id="drawer"></div>
+    <div id="logText" style="margin-top:5px;">Нажми на карту, чтобы выбрать место появления</div>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
