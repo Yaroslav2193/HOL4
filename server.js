@@ -9,107 +9,55 @@ const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Сетка мира (удобное разрешение для быстрой синхронизации и чётких пикселей на телефоне)
-const COLS = 160;
-const ROWS = 80;
+const COLS = 220;
+const ROWS = 110;
 
-const COLORS = ['#22c55e', '#3b82f6', '#ef4444', '#f59e0b', '#a855f7', '#06b6d4', '#ec4899', '#84cc16'];
+const COLORS = ['#22c55e', '#3b82f6', '#ef4444', '#eab308', '#a855f7', '#06b6d4', '#f97316', '#ec4899'];
 
-// Упрощённая маска материков по координатам (gx: 0..COLS-1, gy: 0..ROWS-1)
-// 1 = зелёная суша, 0 = синий океан
-function isLandCell(gx, gy) {
-  const lon = (gx / COLS) * 360 - 180; // -180..180
-  const lat = 80 - (gy / ROWS) * 160;  // 80..-80
-
-  // Северная Америка
-  if (lat > 15 && lat < 70 && lon > -165 && lon < -55) {
-    if (lat < 25 && lon > -82) return false;
-    return true;
-  }
-  // Южная Америка
-  if (lat >= -55 && lat <= 12 && lon > -80 && lon < -35) {
-    const taper = (12 - lat) / 67;
-    if (lon < -80 + taper * 12 && lon > -80 - taper * 10) return true;
-    if (lon >= -78 && lon <= -36) return true;
-  }
-  // Европа
-  if (lat >= 36 && lat <= 71 && lon >= -10 && lon <= 40) {
-    if (lat < 41 && lon < -2) return false;
-    return true;
-  }
-  // Африка
-  if (lat >= -35 && lat < 36 && lon >= -17 && lon <= 51) {
-    if (lat > 20 && lon > 36) return false;
-    return true;
-  }
-  // Азия / Россия
-  if (lat >= 5 && lat <= 74 && lon > 40 && lon <= 175) {
-    if (lat < 20 && lon > 105 && lon < 130) return false;
-    return true;
-  }
-  // Австралия
-  if (lat >= -39 && lat <= -11 && lon >= 113 && lon <= 154) {
-    return true;
-  }
-
-  return false;
-}
-
-function isCoastalCell(gx, gy) {
-  if (!isLandCell(gx, gy)) return false;
-  const dirs = [
-    [1, 0], [-1, 0], [0, 1], [0, -1],
-    [1, 1], [1, -1], [-1, 1], [-1, -1]
-  ];
-  return dirs.some(([dx, dy]) => !isLandCell(gx + dx, gy + dy));
-}
-
-function createInitialState() {
-  // owners: Uint16Array / массив строк длиной COLS*ROWS (null = ничья)
-  const owners = new Array(COLS * ROWS).fill(null);
-
+function createState() {
   return {
     cols: COLS,
     rows: ROWS,
-    owners, // индекс = gy * COLS + gx -> playerId или null
+    // Маска суши (1 = суша, 0 = вода), заполняется из реальной карты мира
+    land: new Array(COLS * ROWS).fill(0),
+    // Владелец каждого пикселя: playerId или null
+    owners: new Array(COLS * ROWS).fill(null),
     players: {}, // id -> { id, name, color, isBot, troops, money, goods, weaponLv, allianceId }
-    // Здания, поставленные игроком в конкретных клетках (gx, gy) своей территории
-    // { id, ownerId, type: 'city'|'factory'|'port', gx, gy, level, linkedTo: buildingId|null }
+    // Здания на конкретных координатах (gx, gy): { id, ownerId, type: 'city'|'factory'|'port', gx, gy, linkTo }
     buildings: [],
-    // Активные попиксельные атаки: { id, attackerId, targetGx, targetGy, troops, isNaval, stepCounter }
-    pixelAttacks: [],
-    tradeOffers: [],
-    logs: ['Нажми на зелёную сушу, чтобы появиться как маленький участок и строить инфраструктуру!']
+    // Активные попиксельные атаки: { id, attackerId, gx, gy, troops, acc }
+    attacks: [],
+    trades: [],
+    logs: ['Нажми на сушу, чтобы появиться на маленьком участке с 1 000 войск!']
   };
 }
 
-let state = createInitialState();
+let state = createState();
+let landInitialized = false;
 
-function addLog(msg) {
+function log(msg) {
   state.logs.unshift(msg);
   if (state.logs.length > 25) state.logs.length = 25;
 }
 
-function idxOf(gx, gy) {
+function idx(gx, gy) {
   return gy * COLS + gx;
 }
 
-function inBounds(gx, gy) {
+function valid(gx, gy) {
   return gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS;
 }
 
-function countOwnedPixels(playerId) {
-  let cnt = 0;
-  for (let i = 0; i < state.owners.length; i++) {
-    if (state.owners[i] === playerId) cnt++;
-  }
-  return cnt;
+function isLand(gx, gy) {
+  return valid(gx, gy) && state.land[idx(gx, gy)] === 1;
 }
 
-function playerHasSeaAccess(playerId) {
-  for (let gy = 0; gy < ROWS; gy++) {
-    for (let gx = 0; gx < COLS; gx++) {
-      if (state.owners[idxOf(gx, gy)] === playerId && isCoastalCell(gx, gy)) {
+function isCoastal(gx, gy) {
+  if (!isLand(gx, gy)) return false;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (valid(gx + dx, gy + dy) && state.land[idx(gx + dx, gy + dy)] === 0) {
         return true;
       }
     }
@@ -117,34 +65,51 @@ function playerHasSeaAccess(playerId) {
   return false;
 }
 
-function areAllied(p1Id, p2Id) {
-  if (!p1Id || !p2Id) return false;
-  if (p1Id === p2Id) return true;
-  const p1 = state.players[p1Id];
-  const p2 = state.players[p2Id];
-  return Boolean(p1 && p2 && p1.allianceId && p1.allianceId === p2.allianceId);
+function pixelCount(playerId) {
+  let c = 0;
+  for (let i = 0; i < state.owners.length; i++) {
+    if (state.owners[i] === playerId) c++;
+  }
+  return c;
 }
 
-// Спавн маленького стартового участка (радиус ~2 пикселя) в выбранной точке суши
-function spawnSmallPatch(playerId, gx, gy) {
+function hasSea(playerId) {
+  for (let gy = 0; gy < ROWS; gy++) {
+    for (let gx = 0; gx < COLS; gx++) {
+      if (state.owners[idx(gx, gy)] === playerId && isCoastal(gx, gy)) return true;
+    }
+  }
+  return false;
+}
+
+function hasPort(playerId) {
+  return state.buildings.some(b => b.ownerId === playerId && b.type === 'port');
+}
+
+function allied(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const pa = state.players[a];
+  const pb = state.players[b];
+  return Boolean(pa && pb && pa.allianceId && pa.allianceId === pb.allianceId);
+}
+
+function spawnPatch(playerId, gx, gy) {
   const p = state.players[playerId];
   if (!p) return { ok: false, msg: 'Игрок не найден' };
-  if (!inBounds(gx, gy) || !isLandCell(gx, gy)) {
-    return { ok: false, msg: 'Появляться можно только на зелёной суше!' };
-  }
+  if (!isLand(gx, gy)) return { ok: false, msg: 'Появиться можно только на суше!' };
 
-  // Если уже есть участок — ставим новый маленький стартовый очаг в выбранной точке
-  let claimed = 0;
+  let placed = 0;
   for (let dy = -2; dy <= 2; dy++) {
     for (let dx = -2; dx <= 2; dx++) {
       if (dx * dx + dy * dy <= 4) {
         const nx = gx + dx;
         const ny = gy + dy;
-        if (inBounds(nx, ny) && isLandCell(nx, ny)) {
-          const curOwner = state.owners[idxOf(nx, ny)];
-          if (!curOwner || curOwner === playerId) {
-            state.owners[idxOf(nx, ny)] = playerId;
-            claimed++;
+        if (isLand(nx, ny)) {
+          const cur = state.owners[idx(nx, ny)];
+          if (!cur || cur === playerId) {
+            state.owners[idx(nx, ny)] = playerId;
+            placed++;
           }
         }
       }
@@ -153,223 +118,187 @@ function spawnSmallPatch(playerId, gx, gy) {
 
   p.troops = Math.max(p.troops, 1000);
   if (!p.money) p.money = 900;
-  if (!p.goods) p.goods = 30;
-  addLog(`${p.name} основал небольшой участок (${claimed} пикс.) на суше.`);
+  if (!p.goods) p.goods = 25;
+  log(`${p.name} появился на небольшом участке (${placed} пикс.) с 1 000 войск.`);
   return { ok: true };
 }
 
-// Инициализируем пару стартовых ботов
 function seedBots() {
-  const bots = [
-    { id: 'bot_1', name: 'Бот Зелёный', color: '#16a34a', gx: 84, gy: 24 },
-    { id: 'bot_2', name: 'Бот Красный', color: '#dc2626', gx: 86, gy: 38 }
+  const spots = [
+    { id: 'bot_1', name: 'Бот 1', color: '#ef4444', gx: 115, gy: 32 },
+    { id: 'bot_2', name: 'Бот 2', color: '#eab308', gx: 118, gy: 48 }
   ];
-  for (const b of bots) {
-    state.players[b.id] = {
-      id: b.id, name: b.name, color: b.color, isBot: true,
-      troops: 1000, money: 900, goods: 30, weaponLv: 1, allianceId: null
+  for (const s of spots) {
+    state.players[s.id] = {
+      id: s.id, name: s.name, color: s.color, isBot: true,
+      troops: 1000, money: 900, goods: 25, weaponLv: 1, allianceId: null
     };
-    spawnSmallPatch(b.id, b.gx, b.gy);
+    if (isLand(s.gx, s.gy)) {
+      spawnPatch(s.id, s.gx, s.gy);
+    }
   }
 }
-seedBots();
 
-// Проверка: граничит ли клетка (tx, ty) по суше с пикселем игрока
-function bordersPlayerOnLand(playerId, tx, ty) {
-  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  return dirs.some(([dx, dy]) => {
-    const nx = tx + dx;
-    const ny = ty + dy;
-    return inBounds(nx, ny) && state.owners[idxOf(nx, ny)] === playerId;
-  });
+function nearOwnedLand(playerId, tx, ty) {
+  for (let dy = -3; dy <= 3; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (valid(nx, ny) && state.owners[idx(nx, ny)] === playerId) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
-// Запуск попиксельного захвата от нажатой точки
-function startPixelAttack(attackerId, tx, ty, sendRatio = 0.45) {
+function startAttack(attackerId, tx, ty, ratio = 0.45) {
   const att = state.players[attackerId];
-  if (!att) return { ok: false, msg: 'Игрок не найден' };
-  if (!inBounds(tx, ty)) return { ok: false, msg: 'Вне карты' };
+  if (!att || !valid(tx, ty)) return { ok: false, msg: 'Неверная точка' };
+  if (!isLand(tx, ty)) return { ok: false, msg: 'Атаковать можно сушу (или берег через море)!' };
 
-  const targetOwner = state.owners[idxOf(tx, ty)];
-  if (targetOwner === attackerId) {
-    return { ok: false, msg: 'Этот пиксель уже твой!' };
+  const targetOwner = state.owners[idx(tx, ty)];
+  if (targetOwner === attackerId) return { ok: false, msg: 'Это уже твоя территория!' };
+  if (targetOwner && allied(attackerId, targetOwner)) return { ok: false, msg: 'Это союзник по альянсу!' };
+
+  const nearLand = nearOwnedLand(attackerId, tx, ty);
+  if (!nearLand && !hasSea(attackerId)) {
+    return { ok: false, msg: 'Слишком далеко от твоей земли и нет выхода к морю!' };
   }
-  if (targetOwner && areAllied(attackerId, targetOwner)) {
-    return { ok: false, msg: 'Нельзя атаковать союзника по альянсу!' };
-  }
-
-  const onLand = isLandCell(tx, ty);
-  const byLand = onLand && bordersPlayerOnLand(attackerId, tx, ty);
-  let isNaval = false;
-
-  if (!byLand) {
-    // Без сухопутной границы захват возможен только при наличии выхода к морю
-    if (!playerHasSeaAccess(attackerId)) {
-      return { ok: false, msg: 'Нет сухопутной границы и нет выхода к морю!' };
-    }
-    if (!onLand || !isCoastalCell(tx, ty)) {
-      return { ok: false, msg: 'Морской захват возможен только на прибрежную сушу!' };
-    }
-    isNaval = true;
+  if (!nearLand && !isCoastal(tx, ty)) {
+    return { ok: false, msg: 'С моря можно высаживаться только на побережье!' };
   }
 
-  const ratio = Math.max(0.15, Math.min(0.85, Number(sendRatio) || 0.45));
-  const sent = Math.floor(att.troops * ratio);
-  if (sent < 60) {
-    return { ok: false, msg: 'Недостаточно войск для наступления (нужно от 60)!' };
-  }
+  const r = Math.max(0.15, Math.min(0.85, Number(ratio) || 0.45));
+  const sent = Math.floor(att.troops * r);
+  if (sent < 50) return { ok: false, msg: 'Недостаточно войск для атаки (нужно от 50)!' };
 
   att.troops -= sent;
-  state.pixelAttacks.push({
-    id: 'pa_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+  state.attacks.push({
+    id: 'atk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
     attackerId,
-    targetGx: tx,
-    targetGy: ty,
+    gx: tx,
+    gy: ty,
     troops: sent,
-    isNaval,
-    tickAcc: 0
+    acc: 0
   });
 
   return { ok: true };
 }
 
-// Подсчёт силы инфраструктуры игрока (связанные между собой города, заводы и порты усиливают друг друга)
-function getInfraStats(playerId) {
-  const myB = state.buildings.filter(b => b.ownerId === playerId);
-  const cities = myB.filter(b => b.type === 'city');
-  const factories = myB.filter(b => b.type === 'factory');
-  const ports = myB.filter(b => b.type === 'port');
-
-  // Считаем связи инфраструктуры (линии между зданиями игрока)
-  let linksCount = 0;
-  for (const b of myB) {
-    if (b.linkedTo && myB.some(other => other.id === b.linkedTo)) {
-      linksCount++;
-    }
-  }
-
-  const infraBonus = 1 + linksCount * 0.15;
+function getInfraMultiplier(playerId) {
+  const mine = state.buildings.filter(b => b.ownerId === playerId);
+  const links = mine.filter(b => b.linkTo && mine.some(o => o.id === b.linkTo)).length;
+  const cities = mine.filter(b => b.type === 'city').length;
+  const factories = mine.filter(b => b.type === 'factory').length;
+  const ports = mine.filter(b => b.type === 'port').length;
   return {
-    citiesCount: cities.length,
-    factoriesCount: factories.length,
-    portsCount: ports.length,
-    linksCount,
-    infraBonus
+    cities,
+    factories,
+    ports,
+    links,
+    mult: 1 + links * 0.15
   };
 }
 
-// Тик каждые 300 мс: попиксельный захват, работа инфраструктуры и рост войск/денег
-let loopTick = 0;
+let tick = 0;
 setInterval(() => {
-  loopTick += 1;
+  tick += 1;
 
-  // 1. Каждую секунду (~3.3 тика): экономика, инфраструктура и рост войск
-  if (loopTick % 3 === 0) {
+  if (tick % 3 === 0) {
     for (const p of Object.values(state.players)) {
-      const pixels = countOwnedPixels(p.id);
-      if (pixels === 0) continue;
+      const px = pixelCount(p.id);
+      if (px === 0) continue;
+      const inf = getInfraMultiplier(p.id);
 
-      const inf = getInfraStats(p.id);
-      // Появление войск зависит от площади захваченной территории, числа городов и связанной инфраструктуры
-      const troopRate = Math.round((8 + pixels * 1.6 + inf.citiesCount * 14) * inf.infraBonus);
-      p.troops += troopRate;
-
-      // Доход денег зависит от территории, портов, заводов и инфраструктуры
-      const moneyRate = Math.round((10 + pixels * 1.4 + inf.portsCount * 18 + inf.factoriesCount * 12) * inf.infraBonus);
-      p.money += moneyRate;
-
-      // Заводы производят товары для торговли через порт
-      if (inf.factoriesCount > 0) {
-        p.goods += Math.max(1, Math.round(inf.factoriesCount * 1.5 * inf.infraBonus));
+      // Войска растут от захваченных пикселей, городов и связанной инфраструктуры
+      p.troops += Math.round((10 + px * 1.2 + inf.cities * 15) * inf.mult);
+      // Деньги копятся плавно от территории, портов, заводов и инфраструктуры
+      p.money += Math.round((12 + px * 1.0 + inf.ports * 16 + inf.factories * 12) * inf.mult);
+      // Заводы дают товары для торговли
+      if (inf.factories > 0) {
+        p.goods += Math.max(1, Math.round(inf.factories * 1.5 * inf.mult));
       }
     }
   }
 
-  // 2. Попиксельное продвижение: наступающий захватывает пиксели по одному, тратя бойцов в столкновениях
-  for (let i = state.pixelAttacks.length - 1; i >= 0; i--) {
-    const atk = state.pixelAttacks[i];
-    const pAtt = state.players[atk.attackerId];
-    if (!pAtt || atk.troops <= 0) {
-      state.pixelAttacks.splice(i, 1);
+  // Попиксельный захват шаг за шагом
+  for (let i = state.attacks.length - 1; i >= 0; i--) {
+    const a = state.attacks[i];
+    const att = state.players[a.attackerId];
+    if (!att || a.troops <= 0) {
+      state.attacks.splice(i, 1);
       continue;
     }
 
-    // Скорость захвата пикселей зависит от оставшихся бойцов и уровня оружия
-    const power = atk.troops * (1 + (pAtt.weaponLv - 1) * 0.25);
-    const speedFactor = Math.min(2.5, Math.max(0.5, power / 650));
-    atk.tickAcc += (atk.isNaval ? 0.35 : 0.65) * speedFactor;
+    const power = a.troops * (1 + (att.weaponLv - 1) * 0.25);
+    const speed = Math.min(2.6, Math.max(0.5, power / 600));
+    a.acc += 0.7 * speed;
 
-    if (atk.tickAcc >= 1) {
-      atk.tickAcc -= 1;
+    while (a.acc >= 1 && a.troops > 0) {
+      a.acc -= 1;
 
-      // Находим ближайший неподконтрольный пиксель суши рядом с очагом атаки
-      const candidates = [];
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const nx = atk.targetGx + dx;
-          const ny = atk.targetGy + dy;
-          if (!inBounds(nx, ny) || !isLandCell(nx, ny)) continue;
-          const owner = state.owners[idxOf(nx, ny)];
-          if (owner !== atk.attackerId && !areAllied(atk.attackerId, owner)) {
-            const dist = Math.hypot(dx, dy);
-            candidates.push({ nx, ny, owner, dist });
+      // Ищем ближайший неподконтрольный пиксель суши рядом с текущей точкой фронта
+      let best = null;
+      let bestDist = Infinity;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const nx = a.gx + dx;
+          const ny = a.gy + dy;
+          if (!isLand(nx, ny)) continue;
+          const curOwner = state.owners[idx(nx, ny)];
+          if (curOwner !== a.attackerId && !allied(a.attackerId, curOwner)) {
+            const d = Math.hypot(dx, dy);
+            if (d < bestDist) {
+              bestDist = d;
+              best = { nx, ny, curOwner };
+            }
           }
         }
       }
 
-      if (candidates.length === 0) {
-        // Возвращаем остаток бойцов в резерв
-        pAtt.troops += Math.floor(atk.troops);
-        state.pixelAttacks.splice(i, 1);
-        continue;
+      if (!best) {
+        att.troops += Math.floor(a.troops);
+        a.troops = 0;
+        break;
       }
 
-      candidates.sort((a, b) => a.dist - b.dist);
-      const cell = candidates[0];
+      const def = best.curOwner ? state.players[best.curOwner] : null;
+      const defPower = (best.curOwner ? 85 : 40) * (1 + ((def?.weaponLv || 1) - 1) * 0.25);
 
-      // Оборона пикселя (если принадлежит врагу/боту — сильнее, если нейтральный — слабее)
-      const defPlayer = cell.owner ? state.players[cell.owner] : null;
-      const defWeapon = defPlayer ? defPlayer.weaponLv : 1;
-      const defCost = (cell.owner ? 95 : 45) * (1 + (defWeapon - 1) * 0.25);
-
-      if (power >= defCost) {
-        // Захватываем 1 пиксель и теряем часть бойцов на штурме
-        const loss = Math.max(12, Math.floor(defCost * 0.45));
-        atk.troops = Math.max(0, atk.troops - loss);
-        state.owners[idxOf(cell.nx, cell.ny)] = atk.attackerId;
-        atk.targetGx = cell.nx;
-        atk.targetGy = cell.ny;
-
-        if (defPlayer && defPlayer.troops > 20) {
-          defPlayer.troops = Math.max(0, defPlayer.troops - 15);
+      if (power >= defPower) {
+        const loss = Math.max(10, Math.floor(defPower * 0.42));
+        a.troops = Math.max(0, a.troops - loss);
+        state.owners[idx(best.nx, best.ny)] = a.attackerId;
+        a.gx = best.nx;
+        a.gy = best.ny;
+        if (def && def.troops > 10) {
+          def.troops = Math.max(0, def.troops - 12);
         }
       } else {
-        // Бойцов или оружия не хватает для прорыва пикселя — отряд несёт потери и может проиграть
-        atk.troops -= Math.max(25, Math.floor(defCost * 0.6));
-        if (atk.troops <= 0) {
-          if (!pAtt.isBot) {
-            addLog(`💀 ${pAtt.name} потерял отряд при попиксельном захвате (не хватило сил/оружия).`);
-          }
-          state.pixelAttacks.splice(i, 1);
+        a.troops -= Math.max(22, Math.floor(defPower * 0.65));
+        if (a.troops <= 0 && !att.isBot) {
+          log(`💀 ${att.name} проиграл бой при захвате: не хватило войск/оружия.`);
         }
       }
     }
+
+    if (a.troops <= 0) {
+      state.attacks.splice(i, 1);
+    }
   }
 
-  // 3. Поведение ботов: попиксельно расширяются на суше
-  if (loopTick % 6 === 0) {
+  // Небольшая активность ботов
+  if (tick % 8 === 0) {
     for (const bot of Object.values(state.players).filter(p => p.isBot)) {
-      if (bot.troops >= 750 && state.pixelAttacks.filter(a => a.attackerId === bot.id).length < 2) {
-        // Ищем пограничный пиксель бота
-        for (let gy = 1; gy < ROWS - 1; gy++) {
-          for (let gx = 1; gx < COLS - 1; gx++) {
-            if (state.owners[idxOf(gx, gy)] === bot.id) {
-              const adj = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-              for (const [dx, dy] of adj) {
-                const nx = gx + dx;
-                const ny = gy + dy;
-                if (isLandCell(nx, ny) && state.owners[idxOf(nx, ny)] !== bot.id) {
-                  startPixelAttack(bot.id, nx, ny, 0.35);
+      if (bot.troops >= 800 && state.attacks.filter(a => a.attackerId === bot.id).length < 2) {
+        for (let gy = 2; gy < ROWS - 2; gy++) {
+          for (let gx = 2; gx < COLS - 2; gx++) {
+            if (state.owners[idx(gx, gy)] === bot.id) {
+              const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+              for (const [dx, dy] of dirs) {
+                if (isLand(gx + dx, gy + dy) && state.owners[idx(gx + dx, gy + dy)] !== bot.id) {
+                  startAttack(bot.id, gx + dx, gy + dy, 0.35);
                   break;
                 }
               }
@@ -381,104 +310,96 @@ setInterval(() => {
     }
   }
 
-  io.emit('stateUpdate', state);
+  io.emit('state', state);
 }, 300);
 
 io.on('connection', (socket) => {
-  const idx = Object.values(state.players).filter(p => !p.isBot).length;
-  const color = COLORS[idx % COLORS.length];
+  const idxNum = Object.values(state.players).filter(p => !p.isBot).length;
+  const color = COLORS[idxNum % COLORS.length];
 
   state.players[socket.id] = {
     id: socket.id,
-    name: `Игрок ${idx + 1}`,
+    name: `Игрок ${idxNum + 1}`,
     color,
     isBot: false,
     troops: 1000,
     money: 900,
-    goods: 30,
+    goods: 25,
     weaponLv: 1,
     allianceId: null
   };
 
-  socket.emit('init', { playerId: socket.id, state });
-  io.emit('stateUpdate', state);
+  socket.emit('init', { id: socket.id, state });
+  io.emit('state', state);
 
-  // Клик по клетке карты (gx, gy): спавн, постройка города/завода/порта на своей земле, прокладка инфраструктуры или попиксельная атака
-  socket.on('cellClick', ({ gx, gy, tool, sendRatio }) => {
+  // Клиент присылает реальную маску суши/океана по карте мира один раз при загрузке
+  socket.on('syncLandMask', (maskArr) => {
+    if (Array.isArray(maskArr) && maskArr.length === COLS * ROWS && !landInitialized) {
+      state.land = maskArr.map(v => (v ? 1 : 0));
+      landInitialized = true;
+      seedBots();
+      io.emit('state', state);
+    }
+  });
+
+  socket.on('clickCell', ({ gx, gy, tool, ratio }) => {
     const p = state.players[socket.id];
-    if (!p || !inBounds(gx, gy)) return;
+    if (!p || !valid(gx, gy)) return;
 
-    const myPixels = countOwnedPixels(socket.id);
-    if (myPixels === 0 || tool === 'spawn') {
-      const res = spawnSmallPatch(socket.id, gx, gy);
+    if (pixelCount(socket.id) === 0 || tool === 'spawn') {
+      const res = spawnPatch(socket.id, gx, gy);
       if (!res.ok) socket.emit('toast', res.msg);
-      io.emit('stateUpdate', state);
+      io.emit('state', state);
       return;
     }
 
-    // Установка города / завода / порта в конкретной точке СВОЕЙ территории
     if (tool === 'city' || tool === 'factory' || tool === 'port') {
-      if (state.owners[idxOf(gx, gy)] !== socket.id) {
-        return socket.emit('toast', 'Строить города, заводы и порты можно только на своей территории!');
+      if (state.owners[idx(gx, gy)] !== socket.id) {
+        return socket.emit('toast', 'Строить можно только на своей территории!');
       }
-      if (tool === 'port' && !isCoastalCell(gx, gy)) {
-        return socket.emit('toast', 'Порт нужно ставить на берегу (возле синего океана)!');
+      if (tool === 'port' && !isCoastal(gx, gy)) {
+        return socket.emit('toast', 'Порт нужно ставить на берегу у воды!');
       }
-
-      const costs = { city: 750, factory: 650, port: 850 };
-      const cost = costs[tool];
-      if (p.money < cost) {
-        return socket.emit('toast', `Не хватает денег (нужно $${cost}).`);
-      }
+      const priceMap = { city: 750, factory: 650, port: 850 };
+      const cost = priceMap[tool];
+      if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для постройки.`);
 
       p.money -= cost;
-      const prevBuilding = state.buildings.find(b => b.ownerId === socket.id);
-      const newB = {
+      const prev = state.buildings.find(b => b.ownerId === socket.id);
+      const b = {
         id: 'b_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
         ownerId: socket.id,
         type: tool,
         gx,
         gy,
-        level: 1,
-        // Автоматически соединяем линией инфраструктуры с предыдущим зданием игрока
-        linkedTo: prevBuilding ? prevBuilding.id : null
+        linkTo: prev ? prev.id : null
       };
-      state.buildings.push(newB);
-
-      const names = { city: 'Город', factory: 'Завод', port: 'Порт' };
-      addLog(`${p.name} построил ${names[tool]} (${gx},${gy})${newB.linkedTo ? ' и провёл инфраструктуру' : ''}.`);
-      io.emit('stateUpdate', state);
+      state.buildings.push(b);
+      const labels = { city: 'Город', factory: 'Завод', port: 'Порт' };
+      log(`${p.name} поставил ${labels[tool]} на своей земле.`);
+      io.emit('state', state);
       return;
     }
 
-    // Прокладка/соединение инфраструктуры между двумя своими зданиями
     if (tool === 'infra') {
-      if (state.owners[idxOf(gx, gy)] !== socket.id) {
-        return socket.emit('toast', 'Инфраструктура строится только на своей территории!');
+      if (state.owners[idx(gx, gy)] !== socket.id) {
+        return socket.emit('toast', 'Инфраструктура строится только на своей земле!');
       }
-      if (p.money < 300) {
-        return socket.emit('toast', 'Нужно $300 для прокладки инфраструктуры.');
-      }
-      const myB = state.buildings.filter(b => b.ownerId === socket.id);
-      if (myB.length < 2) {
-        return socket.emit('toast', 'Построй минимум 2 объекта (город, завод или порт), чтобы связать их!');
-      }
+      if (p.money < 300) return socket.emit('toast', 'Нужно $300 для прокладки связи.');
+      const mine = state.buildings.filter(b => b.ownerId === socket.id);
+      if (mine.length < 2) return socket.emit('toast', 'Нужно минимум 2 строения, чтобы связать их!');
       p.money -= 300;
-      const last = myB[myB.length - 1];
-      const first = myB[0];
-      last.linkedTo = first.id;
-      addLog(`${p.name} соединил объекты инфраструктурой — производство и рост войск ускорены!`);
-      io.emit('stateUpdate', state);
+      mine[mine.length - 1].linkTo = mine[0].id;
+      log(`${p.name} провёл инфраструктуру между строениями!`);
+      io.emit('state', state);
       return;
     }
 
-    // По умолчанию: попиксельный захват выбранной точки
-    const res = startPixelAttack(socket.id, gx, gy, sendRatio);
+    const res = startAttack(socket.id, gx, gy, ratio);
     if (!res.ok) socket.emit('toast', res.msg);
-    io.emit('stateUpdate', state);
+    io.emit('state', state);
   });
 
-  // Улучшение оружия
   socket.on('upgradeWeapon', () => {
     const p = state.players[socket.id];
     if (!p) return;
@@ -486,66 +407,53 @@ io.on('connection', (socket) => {
     if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для улучшения оружия.`);
     p.money -= cost;
     p.weaponLv += 1;
-    addLog(`🔫 ${p.name} улучшил оружие до уровня ${p.weaponLv}!`);
-    io.emit('stateUpdate', state);
+    log(`🔫 ${p.name} улучшил оружие до ур. ${p.weaponLv}!`);
+    io.emit('state', state);
   });
 
-  // Торговля между игроками (работает при наличии порта)
-  socket.on('sendTrade', ({ targetId, goods, price }) => {
+  socket.on('makeTrade', ({ toId, goods, price }) => {
     const seller = state.players[socket.id];
-    const buyer = state.players[targetId];
+    const buyer = state.players[toId];
     if (!seller || !buyer || seller.id === buyer.id) return;
-
-    const sellerPorts = state.buildings.filter(b => b.ownerId === seller.id && b.type === 'port').length;
-    const buyerPorts = state.buildings.filter(b => b.ownerId === buyer.id && b.type === 'port').length;
-    if (sellerPorts === 0 || buyerPorts === 0) {
-      return socket.emit('toast', 'Для торговли порт должен быть построен у обоих игроков!');
+    if (!hasPort(seller.id) || !hasPort(buyer.id)) {
+      return socket.emit('toast', 'Для торговли порт должен быть у обоих игроков!');
     }
+    const g = Math.max(5, Math.min(seller.goods, Number(goods) || 10));
+    const pr = Math.max(50, Number(price) || 350);
+    if (seller.goods < g) return socket.emit('toast', 'Недостаточно товаров.');
 
-    const qty = Math.max(5, Math.min(seller.goods, Number(goods) || 10));
-    const ask = Math.max(50, Number(price) || 350);
-    if (seller.goods < qty) return socket.emit('toast', 'Недостаточно товаров.');
-
-    state.tradeOffers.push({
-      id: 'tr_' + Date.now(),
-      sellerId: seller.id,
-      targetId: buyer.id,
-      goods: qty,
-      price: ask
-    });
-    addLog(`⚓ ${seller.name} предложил сделку: ${qty} тв. за $${ask}.`);
-    io.emit('stateUpdate', state);
+    state.trades.push({ id: 'tr_' + Date.now(), sellerId: seller.id, toId: buyer.id, goods: g, price: pr });
+    log(`⚓ ${seller.name} предложил торговлю: ${g} тв. за $${pr}.`);
+    io.emit('state', state);
   });
 
-  socket.on('buyTrade', (offerId) => {
-    const idx = state.tradeOffers.findIndex(o => o.id === offerId);
-    if (idx === -1) return;
-    const offer = state.tradeOffers[idx];
+  socket.on('acceptTrade', (id) => {
+    const idxT = state.trades.findIndex(t => t.id === id);
+    if (idxT === -1) return;
+    const tr = state.trades[idxT];
     const buyer = state.players[socket.id];
-    const seller = state.players[offer.sellerId];
-    if (!buyer || !seller || buyer.id !== offer.targetId) return;
-    if (buyer.money < offer.price || seller.goods < offer.goods) {
-      return socket.emit('toast', 'Не хватает денег или товаров.');
-    }
-    buyer.money -= offer.price;
-    buyer.goods += offer.goods;
-    seller.goods -= offer.goods;
-    seller.money += offer.price;
-    state.tradeOffers.splice(idx, 1);
-    addLog(`🤝 ${buyer.name} купил ${offer.goods} тв. у ${seller.name} за $${offer.price}.`);
-    io.emit('stateUpdate', state);
+    const seller = state.players[tr.sellerId];
+    if (!buyer || !seller || buyer.id !== tr.toId) return;
+    if (buyer.money < tr.price || seller.goods < tr.goods) return socket.emit('toast', 'Не хватает средств/товаров.');
+
+    buyer.money -= tr.price;
+    buyer.goods += tr.goods;
+    seller.goods -= tr.goods;
+    seller.money += tr.price;
+    state.trades.splice(idxT, 1);
+    log(`🤝 ${buyer.name} купил ${tr.goods} тв. у ${seller.name} за $${tr.price}.`);
+    io.emit('state', state);
   });
 
-  // Альянс с другим игроком
-  socket.on('joinAllianceWith', (targetId) => {
+  socket.on('allyWith', (toId) => {
     const me = state.players[socket.id];
-    const other = state.players[targetId];
+    const other = state.players[toId];
     if (!me || !other || me.id === other.id) return;
-    const allyId = me.allianceId || other.allianceId || ('ally_' + Date.now());
-    me.allianceId = allyId;
-    other.allianceId = allyId;
-    addLog(`🏳️ ${me.name} и ${other.name} заключили альянс!`);
-    io.emit('stateUpdate', state);
+    const aid = me.allianceId || other.allianceId || ('ally_' + Date.now());
+    me.allianceId = aid;
+    other.allianceId = aid;
+    log(`🏳️ ${me.name} и ${other.name} вступили в альянс!`);
+    io.emit('state', state);
   });
 
   socket.on('disconnect', () => {
@@ -554,9 +462,9 @@ io.on('connection', (socket) => {
     }
     state.buildings = state.buildings.filter(b => b.ownerId !== socket.id);
     delete state.players[socket.id];
-    io.emit('stateUpdate', state);
+    io.emit('state', state);
   });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Pixel RoWorld Infrastructure server running on ${PORT}`));
+server.listen(PORT, () => console.log(`Server running on ${PORT}`));
