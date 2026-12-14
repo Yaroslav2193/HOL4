@@ -5,23 +5,93 @@ let state = null;
 let tool = 'attack';
 let ratio = 0.45;
 let panel = null;
-let maskSent = false;
 
+// Масштаб и смещение карты
 let camScale = 1.0;
 let camX = 0;
 let camY = 0;
+
+// Для одного пальца и двух пальцев (pinch-to-zoom)
 let dragging = false;
-let dragStartX = 0;
-let dragStartY = 0;
 let dragMoved = false;
+let lastSingleX = 0;
+let lastSingleY = 0;
+let pinchStartDist = 0;
+let pinchStartScale = 1;
 
 const canvas = document.getElementById('mapCanvas');
 const ctx = canvas.getContext('2d');
 const panelEl = document.getElementById('panel');
 
-let satCanvas = null;
+let mapArtCanvas = null;
 let overlayCanvas = null;
 let overlayCtx = null;
+
+// Геометрия материков для отрисовки чистой мультяшной карты без полосок и шума
+const CONTINENTS = [
+  // Северная Америка
+  { ice: false, pts: [[-168, 71], [-140, 70], [-125, 69], [-95, 70], [-82, 66], [-78, 54], [-60, 47], [-66, 43], [-75, 35], [-81, 25], [-83, 29], [-90, 29], [-97, 26], [-96, 19], [-87, 21], [-83, 10], [-78, 8], [-86, 12], [-95, 16], [-105, 20], [-110, 24], [-115, 31], [-124, 40], [-125, 49], [-135, 58], [-150, 61], [-162, 55], [-166, 61]] },
+  // Гренландия (белый лёд)
+  { ice: true, pts: [[-73, 77], [-55, 82], [-20, 82], [-18, 70], [-42, 60], [-52, 68], [-68, 75]] },
+  // Южная Америка
+  { ice: false, pts: [[-78, 10], [-72, 12], [-62, 10], [-50, 1], [-35, -6], [-39, -14], [-42, -23], [-49, -28], [-53, -34], [-62, -40], [-66, -47], [-68, -55], [-74, -52], [-73, -42], [-71, -30], [-70, -18], [-77, -12], [-81, -5]] },
+  // Европа
+  { ice: false, pts: [[-10, 36], [-9, 43], [-2, 43], [3, 43], [1, 47], [-4, 48], [2, 51], [8, 54], [10, 57], [5, 59], [11, 63], [20, 69], [28, 71], [40, 68], [42, 55], [38, 46], [30, 46], [28, 41], [23, 37], [18, 40], [15, 38], [12, 44], [8, 44], [3, 42], [-5, 36]] },
+  // Африка
+  { ice: false, pts: [[-17, 15], [-16, 21], [-13, 28], [-6, 36], [10, 37], [12, 33], [25, 32], [32, 31], [35, 22], [43, 12], [51, 12], [49, 5], [41, -3], [40, -15], [35, -24], [28, -33], [18, -34], [15, -26], [12, -16], [13, -6], [9, 1], [9, 6], [2, 6], [-8, 5], [-13, 9]] },
+  // Азия / Россия
+  { ice: false, pts: [[40, 68], [58, 70], [72, 72], [105, 77], [140, 73], [170, 66], [162, 55], [142, 53], [136, 44], [130, 43], [127, 35], [129, 38], [122, 40], [118, 39], [122, 31], [117, 23], [109, 21], [106, 10], [100, 13], [103, 2], [98, 6], [96, 16], [88, 22], [80, 13], [77, 8], [72, 20], [66, 25], [57, 25], [51, 29], [48, 30], [36, 36], [35, 32], [33, 36], [27, 37], [40, 42], [48, 46], [54, 38], [62, 55], [60, 65]] },
+  // Япония
+  { ice: false, pts: [[130, 31], [136, 34], [141, 36], [145, 43], [140, 42], [136, 37], [131, 33]] },
+  // Острова
+  { ice: false, pts: [[95, 5], [105, -6], [114, -8], [106, -6], [109, -2], [118, 1], [117, 6], [110, 2]] },
+  { ice: false, pts: [[131, -1], [141, -3], [148, -9], [141, -8], [134, -4]] },
+  // Австралия
+  { ice: false, pts: [[114, -22], [122, -17], [131, -12], [136, -15], [142, -11], [146, -19], [153, -28], [150, -37], [138, -35], [131, -32], [115, -34], [113, -26]] },
+  // Антарктида (белый лёд)
+  { ice: true, pts: [[-180, -72], [-120, -74], [-60, -66], [-20, -70], [30, -69], [90, -67], [150, -68], [180, -72], [180, -90], [-180, -90]] }
+];
+
+function buildStylisedMap() {
+  const w = 1600;
+  const h = 800;
+  mapArtCanvas = document.createElement('canvas');
+  mapArtCanvas.width = w;
+  mapArtCanvas.height = h;
+  const mctx = mapArtCanvas.getContext('2d');
+
+  // Яркий мультяшно-игровой океан (в духе Roblox-стратегий)
+  const sea = mctx.createLinearGradient(0, 0, 0, h);
+  sea.addColorStop(0, '#2589d8');
+  sea.addColorStop(0.5, '#1d70b8');
+  sea.addColorStop(1, '#155691');
+  mctx.fillStyle = sea;
+  mctx.fillRect(0, 0, w, h);
+
+  // Мягкая береговая обводка суши
+  for (const c of CONTINENTS) {
+    mctx.beginPath();
+    c.pts.forEach(([lon, lat], i) => {
+      const x = ((lon + 180) / 360) * w;
+      const y = ((90 - lat) / 180) * h;
+      if (i === 0) mctx.moveTo(x, y);
+      else mctx.lineTo(x, y);
+    });
+    mctx.closePath();
+
+    mctx.lineWidth = 7;
+    mctx.strokeStyle = c.ice ? '#bae6fd' : '#86efac';
+    mctx.stroke();
+
+    mctx.fillStyle = c.ice ? '#f1f5f9' : '#4ade80';
+    mctx.fill();
+
+    mctx.lineWidth = 2.5;
+    mctx.strokeStyle = c.ice ? '#cbd5e1' : '#166534';
+    mctx.stroke();
+  }
+}
+buildStylisedMap();
 
 function ensureOverlayBuffer(cols, rows) {
   if (!overlayCanvas || overlayCanvas.width !== cols || overlayCanvas.height !== rows) {
@@ -63,100 +133,6 @@ function applyChangesToOverlay(changes) {
   }
 }
 
-function buildSatelliteTextureAndMask(cols, rows, callback) {
-  fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
-    .then(r => r.json())
-    .then(geo => {
-      const maskOff = document.createElement('canvas');
-      maskOff.width = cols;
-      maskOff.height = rows;
-      const mctx = maskOff.getContext('2d');
-      mctx.fillStyle = '#000';
-      mctx.fillRect(0, 0, cols, rows);
-      mctx.fillStyle = '#fff';
-
-      const traceRing = (ctxTarget, ring, w, h) => {
-        if (!Array.isArray(ring) || ring.length === 0) return;
-        ctxTarget.beginPath();
-        ring.forEach(([lon, lat], idx) => {
-          const x = ((lon + 180) / 360) * w;
-          const y = ((90 - lat) / 180) * h;
-          if (idx === 0) ctxTarget.moveTo(x, y);
-          else ctxTarget.lineTo(x, y);
-        });
-        ctxTarget.closePath();
-        ctxTarget.fill();
-      };
-
-      for (const feat of geo.features || []) {
-        const g = feat.geometry;
-        if (!g) continue;
-        if (g.type === 'Polygon') {
-          (g.coordinates || []).forEach(ring => traceRing(mctx, ring, cols, rows));
-        } else if (g.type === 'MultiPolygon') {
-          (g.coordinates || []).forEach(poly => (poly || []).forEach(ring => traceRing(mctx, ring, cols, rows)));
-        }
-      }
-
-      const mData = mctx.getImageData(0, 0, cols, rows).data;
-      const maskArr = new Array(cols * rows).fill(0);
-      for (let i = 0; i < cols * rows; i++) {
-        maskArr[i] = mData[i * 4] > 128 ? 1 : 0;
-      }
-
-      const tw = 1920;
-      const th = 960;
-      satCanvas = document.createElement('canvas');
-      satCanvas.width = tw;
-      satCanvas.height = th;
-      const sctx = satCanvas.getContext('2d');
-
-      const seaGrad = sctx.createLinearGradient(0, 0, 0, th);
-      seaGrad.addColorStop(0, '#0c4a6e');
-      seaGrad.addColorStop(0.5, '#0369a1');
-      seaGrad.addColorStop(1, '#082f49');
-      sctx.fillStyle = seaGrad;
-      sctx.fillRect(0, 0, tw, th);
-
-      sctx.fillStyle = '#2d6a4f';
-      for (const feat of geo.features || []) {
-        const g = feat.geometry;
-        if (!g) continue;
-        if (g.type === 'Polygon') {
-          (g.coordinates || []).forEach(ring => traceRing(sctx, ring, tw, th));
-        } else if (g.type === 'MultiPolygon') {
-          (g.coordinates || []).forEach(poly => (poly || []).forEach(ring => traceRing(sctx, ring, tw, th)));
-        }
-      }
-
-      const imgData = sctx.getImageData(0, 0, tw, th);
-      const px = imgData.data;
-      for (let y = 0; y < th; y++) {
-        const lat = 90 - (y / th) * 180;
-        for (let x = 0; x < tw; x++) {
-          const idx4 = (y * tw + x) * 4;
-          if (px[idx4 + 1] > px[idx4 + 2] + 15) {
-            const noise = Math.sin(x * 0.08) * Math.cos(y * 0.08) + Math.sin(x * 0.23 + y * 0.17) * 0.5;
-            const isArid = Math.abs(lat) > 15 && Math.abs(lat) < 33 && noise > 0.25;
-            if (isArid) {
-              px[idx4] = Math.min(255, 168 + noise * 25);
-              px[idx4 + 1] = Math.min(255, 146 + noise * 20);
-              px[idx4 + 2] = Math.min(255, 92 + noise * 15);
-            } else {
-              px[idx4] = Math.max(20, Math.min(120, 42 + noise * 16));
-              px[idx4 + 1] = Math.max(60, Math.min(185, 118 + noise * 28));
-              px[idx4 + 2] = Math.max(30, Math.min(120, 68 + noise * 16));
-            }
-          }
-        }
-      }
-      sctx.putImageData(imgData, 0, 0);
-
-      callback(maskArr);
-    })
-    .catch(() => {});
-}
-
 function resize() {
   const rect = canvas.parentElement.getBoundingClientRect();
   canvas.width = Math.max(320, Math.floor(rect.width));
@@ -165,20 +141,6 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 resize();
-
-document.getElementById('zIn').addEventListener('click', () => {
-  camScale = Math.min(6, camScale * 1.35);
-  render();
-});
-document.getElementById('zOut').addEventListener('click', () => {
-  camScale = Math.max(1, camScale / 1.35);
-  if (camScale === 1) { camX = 0; camY = 0; }
-  render();
-});
-document.getElementById('zReset').addEventListener('click', () => {
-  camScale = 1; camX = 0; camY = 0;
-  render();
-});
 
 document.querySelectorAll('[data-tool]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -218,31 +180,107 @@ function screenToWorld(clientX, clientY) {
   };
 }
 
-canvas.addEventListener('pointerdown', (e) => {
-  dragging = true;
-  dragMoved = false;
-  dragStartX = e.clientX - camX;
-  dragStartY = e.clientY - camY;
-});
+function touchDist(t1, t2) {
+  return Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+}
 
-canvas.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
-  const nx = e.clientX - dragStartX;
-  const ny = e.clientY - dragStartY;
-  if (Math.hypot(nx - camX, ny - camY) > 6) dragMoved = true;
-  if (tool === 'pan' || camScale > 1.05) {
-    camX = nx;
-    camY = ny;
-    render();
+// Поддержка двух пальцев (pinch-to-zoom) и одного пальца
+canvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length === 2) {
+    dragging = false;
+    pinchStartDist = touchDist(e.touches[0], e.touches[1]);
+    pinchStartScale = camScale;
+  } else if (e.touches.length === 1) {
+    dragging = true;
+    dragMoved = false;
+    lastSingleX = e.touches[0].clientX;
+    lastSingleY = e.touches[0].clientY;
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  if (e.touches.length === 2) {
+    const d = touchDist(e.touches[0], e.touches[1]);
+    if (pinchStartDist > 0) {
+      const nextScale = Math.max(1, Math.min(6, pinchStartScale * (d / pinchStartDist)));
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const factor = nextScale / camScale;
+      camX = midX - (midX - camX) * factor;
+      camY = midY - (midY - camY) * factor;
+      camScale = nextScale;
+      if (camScale <= 1.01) {
+        camScale = 1;
+        camX = 0;
+        camY = 0;
+      }
+      render();
+    }
+  } else if (e.touches.length === 1 && dragging) {
+    const t = e.touches[0];
+    const dx = t.clientX - lastSingleX;
+    const dy = t.clientY - lastSingleY;
+    lastSingleX = t.clientX;
+    lastSingleY = t.clientY;
+    if (Math.hypot(dx, dy) > 5) dragMoved = true;
+
+    if (tool === 'pan' || camScale > 1.02) {
+      camX += dx;
+      camY += dy;
+      render();
+    }
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchend', (e) => {
+  if (e.touches.length < 2) pinchStartDist = 0;
+  if (e.touches.length === 0) {
+    const wasDrag = dragging && dragMoved && (tool === 'pan' || camScale > 1.02);
+    dragging = false;
+    if (!wasDrag && e.changedTouches.length > 0 && state) {
+      const ct = e.changedTouches[0];
+      handleMapClick(ct.clientX, ct.clientY);
+    }
   }
 });
 
-canvas.addEventListener('pointerup', (e) => {
-  const wasPan = dragging && dragMoved && (tool === 'pan' || camScale > 1.05);
-  dragging = false;
-  if (wasPan || !state) return;
+// Поддержка клика мышью / трекпадом
+let mouseDown = false;
+let mouseMoved = false;
+let lastMouseX = 0;
+let lastMouseY = 0;
 
-  const { wx, wy } = screenToWorld(e.clientX, e.clientY);
+canvas.addEventListener('mousedown', (e) => {
+  mouseDown = true;
+  mouseMoved = false;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+});
+canvas.addEventListener('mousemove', (e) => {
+  if (!mouseDown) return;
+  const dx = e.clientX - lastMouseX;
+  const dy = e.clientY - lastMouseY;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+  if (Math.hypot(dx, dy) > 4) mouseMoved = true;
+  if (tool === 'pan' || camScale > 1.02) {
+    camX += dx;
+    camY += dy;
+    render();
+  }
+});
+canvas.addEventListener('mouseup', (e) => {
+  const wasDrag = mouseDown && mouseMoved && (tool === 'pan' || camScale > 1.02);
+  mouseDown = false;
+  if (!wasDrag && state) {
+    handleMapClick(e.clientX, e.clientY);
+  }
+});
+
+function handleMapClick(clientX, clientY) {
+  if (!state) return;
+  const { wx, wy } = screenToWorld(clientX, clientY);
   const cw = canvas.width / state.cols;
   const ch = canvas.height / state.rows;
   const gx = Math.floor(wx / cw);
@@ -257,26 +295,10 @@ canvas.addEventListener('pointerup', (e) => {
       });
     }
   }
-});
+}
 
 socket.on('init', ({ id, state: s }) => {
   myId = id;
-  state = s;
-  ensureOverlayBuffer(s.cols, s.rows);
-  redrawAllOverlay();
-  if (!maskSent) {
-    buildSatelliteTextureAndMask(s.cols, s.rows, (maskArr) => {
-      maskSent = true;
-      socket.emit('syncLandMask', maskArr);
-      render();
-    });
-  }
-  updateHud();
-  render();
-  if (panel) renderPanel();
-});
-
-socket.on('fullSync', (s) => {
   state = s;
   ensureOverlayBuffer(s.cols, s.rows);
   redrawAllOverlay();
@@ -330,30 +352,31 @@ function render() {
   const cw = canvas.width / cols;
   const ch = canvas.height / rows;
 
-  ctx.fillStyle = '#082f49';
+  ctx.fillStyle = '#155691';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   ctx.save();
   ctx.translate(camX, camY);
   ctx.scale(camScale, camScale);
 
-  if (satCanvas) {
-    ctx.drawImage(satCanvas, 0, 0, canvas.width, canvas.height);
+  if (mapArtCanvas) {
+    ctx.drawImage(mapArtCanvas, 0, 0, canvas.width, canvas.height);
   }
 
   if (overlayCanvas) {
     ctx.imageSmoothingEnabled = false;
-    ctx.globalAlpha = 0.62;
+    ctx.globalAlpha = 0.56;
     ctx.drawImage(overlayCanvas, 0, 0, canvas.width, canvas.height);
     ctx.globalAlpha = 1;
   }
 
+  // Линии инфраструктуры
   const bMap = {};
   for (const b of state.buildings || []) bMap[b.id] = b;
 
   ctx.save();
   ctx.strokeStyle = '#fde047';
-  ctx.lineWidth = 1.5 / camScale;
+  ctx.lineWidth = 1.6 / camScale;
   ctx.setLineDash([4, 3]);
   for (const b of state.buildings || []) {
     if (b.linkTo && bMap[b.linkTo]) {
@@ -366,7 +389,8 @@ function render() {
   }
   ctx.restore();
 
-  ctx.font = `${Math.max(10, 13 / Math.sqrt(camScale))}px sans-serif`;
+  // Строения: Город, Завод, Порт
+  ctx.font = `${Math.max(11, 14 / Math.sqrt(camScale))}px sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const b of state.buildings || []) {
@@ -374,10 +398,9 @@ function render() {
     ctx.fillText(icon, (b.gx + 0.5) * cw, (b.gy + 0.5) * ch);
   }
 
+  // Лодки от порта через море
   for (const boat of state.boats || []) {
-    const x = (boat.curGx + 0.5) * cw;
-    const y = (boat.curGy + 0.5) * ch;
-    ctx.fillText('⛵', x, y);
+    ctx.fillText('⛵', (boat.curGx + 0.5) * cw, (boat.curGy + 0.5) * ch);
   }
 
   ctx.restore();
