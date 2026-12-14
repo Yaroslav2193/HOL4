@@ -8,7 +8,6 @@ let activeTool = 'attack';
 let forceRatio = 0.45;
 let openDrawer = null;
 
-// Камера: pinch-to-zoom двумя пальцами и панорамирование
 let camScale = 1.0;
 let camX = 0.0;
 let camY = 0.0;
@@ -37,145 +36,96 @@ const TOOL_TITLES = {
   pan: 'Перемещение карты',
   attack: 'Наступление',
   spawn: 'Выбор старта',
-  city: 'Стройка: Город ($750)',
-  factory: 'Стройка: Завод ($650)',
-  port: 'Стройка: Порт ($850)',
-  infra: 'Инфраструктура ($300)'
+  city: 'Город ($750)',
+  factory: 'Завод ($650)',
+  port: 'Порт ($850)',
+  infra: 'Связь ($300)'
 };
 
-// Регионы мира с природной палитрой и ледяными шапками (без кислотных цветов и полосок)
 const WORLD_REGIONS = [
   {
     biome: 'temperate',
     pts: [
-      [-168, 71], [-155, 71], [-140, 70], [-125, 69], [-110, 68], [-95, 70],
-      [-82, 66], [-78, 60], [-78, 54], [-68, 50], [-60, 47], [-66, 43],
-      [-70, 41], [-75, 35], [-80, 31], [-81, 25], [-83, 29], [-90, 29],
-      [-97, 26], [-96, 19], [-88, 21], [-87, 17], [-83, 10], [-78, 8],
-      [-85, 11], [-92, 14], [-98, 17], [-105, 20], [-110, 24], [-115, 31],
-      [-122, 37], [-124, 42], [-125, 49], [-134, 57], [-145, 60], [-152, 59],
-      [-162, 55], [-166, 61]
-    ]
-  },
-  {
-    biome: 'arid',
-    pts: [
-      [-115, 34], [-102, 33], [-97, 26], [-105, 22], [-112, 26]
+      [-168, 71], [-140, 70], [-125, 69], [-95, 70], [-82, 66], [-78, 54],
+      [-60, 47], [-66, 43], [-75, 35], [-81, 25], [-83, 29], [-90, 29],
+      [-97, 26], [-96, 19], [-87, 21], [-83, 10], [-78, 8], [-86, 12],
+      [-95, 16], [-105, 20], [-110, 24], [-115, 31], [-124, 40], [-125, 49],
+      [-135, 58], [-150, 61], [-162, 55], [-166, 61]
     ]
   },
   {
     biome: 'ice',
     pts: [
-      [-73, 77], [-62, 81], [-45, 83], [-25, 82], [-18, 75], [-22, 70],
-      [-38, 65], [-44, 60], [-52, 66], [-58, 73], [-68, 75]
+      [-73, 77], [-55, 82], [-20, 82], [-18, 70], [-42, 60], [-52, 68], [-68, 75]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [-78, 10], [-72, 12], [-62, 10], [-52, 4], [-48, -1], [-35, -6],
-      [-37, -11], [-39, -15], [-41, -21], [-48, -27], [-53, -34], [-58, -38],
-      [-64, -43], [-66, -49], [-68, -55], [-74, -52], [-73, -42], [-71, -30],
-      [-70, -18], [-77, -12], [-81, -5]
+      [-78, 10], [-72, 12], [-62, 10], [-50, 1], [-35, -6], [-39, -14],
+      [-42, -23], [-49, -28], [-53, -34], [-62, -40], [-66, -47], [-68, -55],
+      [-74, -52], [-73, -42], [-71, -30], [-70, -18], [-77, -12], [-81, -5]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [-10, 36], [-9, 43], [-4, 43], [1, 43], [3, 43], [1, 47], [-4, 48],
-      [2, 51], [6, 53], [9, 55], [10, 58], [6, 60], [11, 64], [18, 69],
-      [28, 71], [38, 68], [42, 62], [44, 54], [39, 46], [30, 46], [28, 41],
-      [24, 38], [22, 36], [18, 40], [15, 38], [13, 43], [12, 45], [8, 44],
-      [3, 42], [-2, 37], [-6, 36]
+      [-10, 36], [-9, 43], [-2, 43], [3, 43], [1, 47], [-4, 48], [2, 51],
+      [8, 54], [10, 57], [5, 59], [11, 63], [20, 69], [28, 71], [40, 68],
+      [42, 55], [38, 46], [30, 46], [28, 41], [23, 37], [18, 40], [15, 38],
+      [12, 44], [8, 44], [3, 42], [-5, 36]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [-17, 15], [-16, 21], [-13, 28], [-6, 36], [3, 37], [10, 37], [12, 33],
-      [20, 32], [26, 31], [32, 31], [35, 27], [38, 20], [43, 12], [51, 12],
-      [49, 6], [42, -2], [40, -11], [39, -17], [35, -24], [30, -31], [26, -34],
-      [18, -35], [15, -27], [12, -16], [13, -6], [9, 1], [9, 6], [3, 6],
-      [-4, 5], [-8, 5], [-13, 9]
-    ]
-  },
-  {
-    biome: 'arid',
-    pts: [
-      [-16, 27], [10, 31], [32, 29], [36, 17], [14, 15], [-14, 17]
+      [-17, 15], [-16, 21], [-13, 28], [-6, 36], [10, 37], [12, 33], [25, 32],
+      [32, 31], [35, 22], [43, 12], [51, 12], [49, 5], [41, -3], [40, -15],
+      [35, -24], [28, -33], [18, -34], [15, -26], [12, -16], [13, -6], [9, 1],
+      [9, 6], [2, 6], [-8, 5], [-13, 9]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [44, -25], [47, -25], [50, -16], [49, -12], [46, -16], [44, -21]
+      [40, 68], [58, 70], [72, 72], [105, 77], [140, 73], [170, 66], [162, 55],
+      [142, 53], [136, 44], [130, 43], [127, 35], [129, 38], [122, 40], [118, 39],
+      [122, 31], [117, 23], [109, 21], [106, 10], [100, 13], [103, 2], [98, 6],
+      [96, 16], [88, 22], [80, 13], [77, 8], [72, 20], [66, 25], [57, 25],
+      [51, 29], [48, 30], [36, 36], [35, 32], [33, 36], [27, 37], [40, 42],
+      [48, 46], [54, 38], [62, 55], [60, 65]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [40, 68], [56, 70], [72, 72], [95, 76], [115, 74], [140, 73], [160, 69],
-      [172, 65], [162, 55], [144, 54], [140, 48], [135, 43], [130, 42], [127, 35],
-      [129, 38], [122, 40], [118, 39], [122, 35], [121, 30], [117, 23], [110, 21],
-      [108, 16], [106, 10], [101, 13], [103, 2], [99, 7], [97, 16], [92, 21],
-      [88, 22], [84, 18], [80, 13], [77, 8], [73, 15], [70, 22], [66, 25],
-      [59, 25], [56, 27], [50, 29], [48, 30], [38, 36], [35, 32], [33, 36],
-      [27, 37], [35, 41], [41, 42], [48, 46], [54, 42], [58, 52], [62, 60],
-      [52, 65]
-    ]
-  },
-  {
-    biome: 'arid',
-    pts: [
-      [38, 31], [56, 28], [66, 25], [60, 20], [42, 22]
+      [130, 31], [136, 34], [141, 36], [145, 43], [140, 42], [136, 37], [131, 33]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [130, 31], [134, 33], [137, 35], [141, 37], [142, 41], [145, 44],
-      [140, 42], [136, 37], [131, 33]
+      [95, 5], [105, -6], [114, -8], [106, -6], [109, -2], [118, 1], [117, 6], [110, 2]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [95, 5], [100, 0], [105, -6], [114, -8], [106, -6], [101, -1], [97, 4]
+      [131, -1], [141, -3], [148, -9], [141, -8], [134, -4]
     ]
   },
   {
     biome: 'temperate',
     pts: [
-      [109, -2], [114, -4], [118, 1], [117, 6], [113, 4], [110, 1]
-    ]
-  },
-  {
-    biome: 'temperate',
-    pts: [
-      [131, -1], [136, -3], [141, -3], [146, -8], [149, -10], [143, -9],
-      [137, -5], [132, -3]
-    ]
-  },
-  {
-    biome: 'temperate',
-    pts: [
-      [114, -22], [122, -17], [130, -12], [136, -15], [142, -11], [145, -16],
-      [149, -22], [153, -28], [151, -34], [146, -39], [138, -35], [131, -32],
-      [122, -34], [115, -34], [113, -26]
-    ]
-  },
-  {
-    biome: 'temperate',
-    pts: [
-      [167, -46], [172, -41], [178, -37], [174, -41], [169, -46]
+      [114, -22], [122, -17], [131, -12], [136, -15], [142, -11], [146, -19],
+      [153, -28], [150, -37], [138, -35], [131, -32], [115, -34], [113, -26]
     ]
   },
   {
     biome: 'ice',
     pts: [
-      [-180, -72], [-140, -74], [-100, -73], [-65, -66], [-45, -72], [-15, -70],
-      [15, -70], [45, -68], [80, -67], [115, -66], [150, -68], [180, -72],
-      [180, -90], [-180, -90]
+      [-180, -72], [-120, -74], [-60, -66], [-20, -70], [30, -69], [90, -67],
+      [150, -68], [180, -72], [180, -90], [-180, -90]
     ]
   }
 ];
@@ -189,11 +139,9 @@ const MAP_CITIES = [
   { name: 'Каир', lon: 31.2, lat: 30.0 },
   { name: 'Лагос', lon: 3.4, lat: 6.5 },
   { name: 'Кейптаун', lon: 18.4, lat: -33.9 },
-  { name: 'Дубай', lon: 55.3, lat: 25.2 },
   { name: 'Дели', lon: 77.2, lat: 28.6 },
   { name: 'Пекин', lon: 116.4, lat: 39.9 },
   { name: 'Токио', lon: 139.7, lat: 35.7 },
-  { name: 'Бангкок', lon: 100.5, lat: 13.7 },
   { name: 'Сидней', lon: 151.2, lat: -33.9 },
   { name: 'Нью-Йорк', lon: -74.0, lat: 40.7 },
   { name: 'Мехико', lon: -99.1, lat: 19.4 },
@@ -202,8 +150,8 @@ const MAP_CITIES = [
 ];
 
 function buildStyledTerrain() {
-  const width = 1920;
-  const height = 960;
+  const width = 1600;
+  const height = 800;
   terrainCanvas = document.createElement('canvas');
   terrainCanvas.width = width;
   terrainCanvas.height = height;
@@ -212,7 +160,6 @@ function buildStyledTerrain() {
   tctx.lineJoin = 'round';
   tctx.lineCap = 'round';
 
-  // Спокойный сине-сероватый океан в духе референса
   const oceanGrad = tctx.createLinearGradient(0, 0, 0, height);
   oceanGrad.addColorStop(0, '#5f7f9b');
   oceanGrad.addColorStop(0.5, '#54738f');
@@ -220,7 +167,15 @@ function buildStyledTerrain() {
   tctx.fillStyle = oceanGrad;
   tctx.fillRect(0, 0, width, height);
 
-  // Мягкая береговая подсветка и заливка биомов
+  const biomeGrad = tctx.createLinearGradient(0, 0, 0, height);
+  biomeGrad.addColorStop(0.0, '#dce7ef');
+  biomeGrad.addColorStop(0.14, '#9ec496');
+  biomeGrad.addColorStop(0.36, '#c7be96');
+  biomeGrad.addColorStop(0.5, '#9ec496');
+  biomeGrad.addColorStop(0.68, '#b8be94');
+  biomeGrad.addColorStop(0.86, '#9ec496');
+  biomeGrad.addColorStop(1.0, '#dce7ef');
+
   for (const region of WORLD_REGIONS) {
     tctx.beginPath();
     region.pts.forEach(([lon, lat], idx) => {
@@ -231,25 +186,16 @@ function buildStyledTerrain() {
     });
     tctx.closePath();
 
-    if (region.biome === 'ice') {
-      tctx.lineWidth = 5;
-      tctx.strokeStyle = 'rgba(224, 242, 254, 0.75)';
-      tctx.stroke();
-      tctx.fillStyle = '#eef4f8';
-      tctx.fill();
-    } else if (region.biome === 'arid') {
-      tctx.fillStyle = '#d8c59e';
-      tctx.fill();
-    } else {
-      tctx.lineWidth = 5;
-      tctx.strokeStyle = 'rgba(187, 222, 186, 0.65)';
-      tctx.stroke();
-      tctx.fillStyle = '#9ec496';
-      tctx.fill();
-      tctx.lineWidth = 1.4;
-      tctx.strokeStyle = 'rgba(71, 105, 76, 0.45)';
-      tctx.stroke();
-    }
+    tctx.lineWidth = 5;
+    tctx.strokeStyle = region.biome === 'ice' ? 'rgba(224, 242, 254, 0.7)' : 'rgba(187, 222, 186, 0.55)';
+    tctx.stroke();
+
+    tctx.fillStyle = region.biome === 'ice' ? '#eef4f8' : biomeGrad;
+    tctx.fill();
+
+    tctx.lineWidth = 1.3;
+    tctx.strokeStyle = region.biome === 'ice' ? 'rgba(148, 163, 184, 0.65)' : 'rgba(71, 105, 76, 0.45)';
+    tctx.stroke();
   }
 }
 buildStyledTerrain();
@@ -263,6 +209,17 @@ function ensureTerritoryBuffer(cols, rows) {
   }
 }
 
+// Рисуем с небольшим перекрытием (1.35x1.35), чтобы между соседними клетками не было никаких щелей
+function paintSeamlessCell(gx, gy, color) {
+  if (!territoryCtx) return;
+  if (color) {
+    territoryCtx.fillStyle = color;
+    territoryCtx.fillRect(gx - 0.18, gy - 0.18, 1.36, 1.36);
+  } else {
+    territoryCtx.clearRect(gx - 0.2, gy - 0.2, 1.4, 1.4);
+  }
+}
+
 function rebuildTerritoryBuffer() {
   if (!gameState || !territoryCanvas) return;
   territoryCtx.clearRect(0, 0, territoryCanvas.width, territoryCanvas.height);
@@ -272,8 +229,7 @@ function rebuildTerritoryBuffer() {
     for (let gx = 0; gx < cols; gx++) {
       const ownerId = owners[gy * cols + gx];
       if (ownerId && players[ownerId]) {
-        territoryCtx.fillStyle = players[ownerId].color;
-        territoryCtx.fillRect(gx, gy, 1, 1);
+        paintSeamlessCell(gx, gy, players[ownerId].color);
       }
     }
   }
@@ -288,10 +244,9 @@ function applyDeltaToTerritoryBuffer(changes) {
     const gx = cellIdx % cols;
     const gy = Math.floor(cellIdx / cols);
     if (ownerId && players[ownerId]) {
-      territoryCtx.fillStyle = players[ownerId].color;
-      territoryCtx.fillRect(gx, gy, 1, 1);
+      paintSeamlessCell(gx, gy, players[ownerId].color);
     } else {
-      territoryCtx.clearRect(gx, gy, 1, 1);
+      paintSeamlessCell(gx, gy, null);
     }
   }
 }
@@ -391,7 +346,7 @@ canvas.addEventListener(
     if (e.touches.length === 2) {
       const dist = getTouchDistance(e.touches[0], e.touches[1]);
       if (pinchStartDistance > 0) {
-        const nextScale = Math.max(1.0, Math.min(7.0, pinchStartScale * (dist / pinchStartDistance)));
+        const nextScale = Math.max(1.0, Math.min(6.0, pinchStartScale * (dist / pinchStartDistance)));
         const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
         const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
         const factor = nextScale / camScale;
@@ -528,7 +483,7 @@ socket.on('toast', (msg) => {
   clearTimeout(window.__toastTimer);
   window.__toastTimer = setTimeout(() => {
     el.style.display = 'none';
-  }, 3200);
+  }, 3000);
 });
 
 function updateHud() {
@@ -536,6 +491,15 @@ function updateHud() {
 
   if (!gameState) return;
   const me = gameState.players[myId];
+  const myFrontTroops = (gameState.landFronts || [])
+    .filter((f) => f.attackerId === myId)
+    .reduce((sum, f) => sum + Math.max(0, Math.floor(f.troops)), 0);
+  const myBoatTroops = (gameState.boats || [])
+    .filter((b) => b.attackerId === myId)
+    .reduce((sum, b) => sum + Math.max(0, Math.floor(b.troops)), 0);
+
+  document.getElementById('attackingTroops').textContent = (myFrontTroops + myBoatTroops).toLocaleString('ru-RU');
+
   if (me) {
     document.getElementById('troops').textContent = Math.floor(me.troops).toLocaleString('ru-RU');
     document.getElementById('money').textContent = Math.floor(me.money).toLocaleString('ru-RU');
@@ -547,8 +511,8 @@ function updateHud() {
     const myCells = (gameState.owners || []).reduce((acc, o) => acc + (o === myId ? 1 : 0), 0);
     document.getElementById('bannerText').textContent =
       myCells === 0
-        ? 'Нажмите на любой участок суши, чтобы разместить стартовый участок.'
-        : `Территория: ${myCells} кл. · Выберите цель для атаки или объект для стройки.`;
+        ? 'Нажмите на сушу, чтобы появиться с 1 000 войск.'
+        : `Клеток: ${myCells} · Резерв: ${Math.floor(me.troops)} · В атаке: ${myFrontTroops + myBoatTroops}`;
   }
 
   if (gameState.logs && gameState.logs[0]) {
@@ -558,72 +522,76 @@ function updateHud() {
 
 function drawCityDotsAndLabels() {
   ctx.save();
-  const dotRadius = Math.max(1.6, 2.5 / Math.sqrt(camScale));
-  const fontSize = Math.max(8, 10 / Math.sqrt(camScale));
-
-  ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.font = '600 9px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
   ctx.textBaseline = 'middle';
 
   for (const city of MAP_CITIES) {
-    const x = ((city.lon + 180) / 360) * canvas.width;
-    const y = ((90 - city.lat) / 180) * canvas.height;
+    const worldX = ((city.lon + 180) / 360) * canvas.width;
+    const worldY = ((90 - city.lat) / 180) * canvas.height;
+    const sx = worldX * camScale + camX;
+    const sy = worldY * camScale + camY;
 
     ctx.beginPath();
-    ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
-    ctx.fillStyle = '#334155';
+    ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#1e293b';
     ctx.fill();
-    ctx.lineWidth = 0.8 / camScale;
+    ctx.lineWidth = 1;
     ctx.strokeStyle = '#f8fafc';
     ctx.stroke();
 
-    if (camScale >= 1.15) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-      ctx.fillText(city.name, x + dotRadius + 3 / camScale, y);
+    if (camScale >= 1.25) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillText(city.name, sx + 4.5, sy);
     }
   }
   ctx.restore();
 }
 
 function drawPlayerBuilding(px, py, type) {
-  const r = 4.2 / camScale;
+  const r = Math.max(2.5, 4.2 / camScale);
   ctx.save();
   ctx.translate(px, py);
 
-  if (type === 'city') {
-    ctx.fillStyle = '#fef08a';
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1.1 / camScale;
-    ctx.fillRect(-r, -r * 0.6, r * 2, r * 1.6);
-    ctx.strokeRect(-r, -r * 0.6, r * 2, r * 1.6);
+  ctx.fillStyle = type === 'city' ? '#fef08a' : type === 'factory' ? '#e2e8f0' : '#38bdf8';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = Math.max(0.8, 1.2 / camScale);
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
 
-    ctx.beginPath();
-    ctx.moveTo(-r * 1.2, -r * 0.6);
-    ctx.lineTo(0, -r * 1.45);
-    ctx.lineTo(r * 1.2, -r * 0.6);
-    ctx.closePath();
-    ctx.fillStyle = '#f97316';
-    ctx.fill();
-    ctx.stroke();
-  } else if (type === 'factory') {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1.1 / camScale;
-    ctx.fillRect(-r, -r * 0.5, r * 2, r * 1.5);
-    ctx.strokeRect(-r, -r * 0.5, r * 2, r * 1.5);
+  ctx.restore();
+}
 
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(r * 0.2, -r * 1.4, r * 0.65, r * 0.95);
-    ctx.strokeRect(r * 0.2, -r * 1.4, r * 0.65, r * 0.95);
-  } else {
-    ctx.fillStyle = '#38bdf8';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.1 / camScale;
+function drawActiveFronts(cw, ch) {
+  for (const front of gameState.landFronts || []) {
+    const att = gameState.players[front.attackerId];
+    const x = (front.targetGx + 0.5) * cw;
+    const y = (front.targetGy + 0.5) * ch;
+
+    ctx.save();
+    ctx.strokeStyle = (att && att.color) || '#ef4444';
+    ctx.lineWidth = Math.max(1, 1.5 / camScale);
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(x, y, Math.max(3, 5.5 / camScale), 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
   }
 
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.font = '700 9.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+  ctx.textAlign = 'center';
+  for (const front of gameState.landFronts || []) {
+    const wx = (front.targetGx + 0.5) * cw;
+    const wy = (front.targetGy + 0.5) * ch;
+    const sx = wx * camScale + camX;
+    const sy = wy * camScale + camY - 8;
+    const label = `${Math.max(0, Math.floor(front.troops))}`;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillText(label, sx, sy);
+  }
   ctx.restore();
 }
 
@@ -644,16 +612,14 @@ function renderScene() {
     ctx.drawImage(terrainCanvas, 0, 0, canvas.width, canvas.height);
   }
 
+  // Плавное сглаживание без сетки и делений между соседними клетками
   if (territoryCanvas) {
     ctx.imageSmoothingEnabled = true;
-    ctx.globalAlpha = 0.48;
+    ctx.globalAlpha = 0.54;
     ctx.drawImage(territoryCanvas, 0, 0, canvas.width, canvas.height);
     ctx.globalAlpha = 1.0;
   }
 
-  drawCityDotsAndLabels();
-
-  // Линии инфраструктуры между строениями
   const buildingById = {};
   for (const b of gameState.buildings || []) {
     buildingById[b.id] = b;
@@ -661,8 +627,8 @@ function renderScene() {
 
   ctx.save();
   ctx.strokeStyle = '#fde047';
-  ctx.lineWidth = 1.35 / camScale;
-  ctx.setLineDash([4, 3]);
+  ctx.lineWidth = Math.max(0.8, 1.3 / camScale);
+  ctx.setLineDash([3, 2]);
   for (const b of gameState.buildings || []) {
     if (b.linkTo && buildingById[b.linkTo]) {
       const target = buildingById[b.linkTo];
@@ -674,27 +640,28 @@ function renderScene() {
   }
   ctx.restore();
 
-  // Строения игроков
   for (const b of gameState.buildings || []) {
     drawPlayerBuilding((b.gx + 0.5) * cw, (b.gy + 0.5) * ch, b.type);
   }
 
-  // Морские отряды / лодки
   for (const boat of gameState.boats || []) {
     const bx = (boat.curGx + 0.5) * cw;
     const by = (boat.curGy + 0.5) * ch;
     ctx.save();
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.2 / camScale;
+    ctx.lineWidth = Math.max(0.8, 1.2 / camScale);
     ctx.beginPath();
-    ctx.arc(bx, by, 3.8 / camScale, 0, Math.PI * 2);
+    ctx.arc(bx, by, Math.max(2.5, 3.8 / camScale), 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
 
+  drawActiveFronts(cw, ch);
   ctx.restore();
+
+  drawCityDotsAndLabels();
 }
 
 function renderDrawer() {
@@ -707,7 +674,7 @@ function renderDrawer() {
     const hasPort = (gameState.buildings || []).some((b) => b.ownerId === myId && b.type === 'port');
 
     let html = `<div style="margin-bottom:6px;color:${hasPort ? '#7dd3fc' : '#fca5a5'};font-weight:700;">
-      ${hasPort ? 'Порт активен: морская торговля доступна.' : 'Для торговли требуется построенный Порт.'}
+      ${hasPort ? 'Порт активен: торговля доступна.' : 'Для торговли нужен Порт.'}
     </div>`;
 
     if (others.length > 0) {
@@ -745,7 +712,7 @@ function renderDrawer() {
               </div>`;
             })
             .join('')
-        : '<div>Других участников пока нет в сессии.</div>';
+        : '<div>Других игроков пока нет.</div>';
   }
 }
 
