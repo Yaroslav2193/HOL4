@@ -104,8 +104,8 @@ function buildSatelliteTextureAndMask(cols, rows, callback) {
         maskArr[i] = mData[i * 4] > 128 ? 1 : 0;
       }
 
-      const tw = 1200;
-      const th = 600;
+      const tw = 1920;
+      const th = 960;
       satCanvas = document.createElement('canvas');
       satCanvas.width = tw;
       satCanvas.height = th;
@@ -167,7 +167,7 @@ window.addEventListener('resize', resize);
 resize();
 
 document.getElementById('zIn').addEventListener('click', () => {
-  camScale = Math.min(5, camScale * 1.35);
+  camScale = Math.min(6, camScale * 1.35);
   render();
 });
 document.getElementById('zOut').addEventListener('click', () => {
@@ -342,8 +342,8 @@ function render() {
   }
 
   if (overlayCanvas) {
-    ctx.imageSmoothingEnabled = true;
-    ctx.globalAlpha = 0.58;
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 0.62;
     ctx.drawImage(overlayCanvas, 0, 0, canvas.width, canvas.height);
     ctx.globalAlpha = 1;
   }
