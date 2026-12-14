@@ -3,57 +3,49 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Satellite Territory & Infra</title>
+  <title>RoWorld Stylised Map</title>
   <style>
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-    body {
-      margin: 0; background: #072f49; color: #f8fafc;
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh;
+      background: #1d70b8; color: #f8fafc;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      overflow: hidden; display: flex; flex-direction: column; height: 100vh;
+      overflow: hidden; display: flex; flex-direction: column;
     }
     header {
-      background: #0f172a; border-bottom: 2px solid #1e293b;
-      padding: 6px 8px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px;
-      font-size: 12px; font-weight: 800; z-index: 10;
+      background: #111827; border-bottom: 2px solid #374151;
+      padding: 5px 8px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px;
+      font-size: 11px; font-weight: 800; z-index: 10; flex-shrink: 0;
     }
-    .tag { background: #1e293b; border: 1px solid #334155; padding: 3px 7px; border-radius: 6px; }
+    .tag { background: #1f2937; border: 1px solid #4b5563; padding: 2px 6px; border-radius: 6px; }
     #stage {
-      position: relative; flex: 1; width: 100%; background: #0b4f78;
-      overflow: hidden; touch-action: none;
+      position: relative; flex: 1; width: 100%; min-height: 0;
+      background: #1d70b8; overflow: hidden; touch-action: none;
     }
     canvas { display: block; width: 100%; height: 100%; }
 
-    .zoomBox {
-      position: fixed; right: 10px; top: 56px; z-index: 20;
-      display: flex; flex-direction: column; gap: 5px;
-    }
-    .zoomBtn {
-      width: 34px; height: 34px; border-radius: 8px;
-      background: rgba(15, 23, 42, 0.9); color: #fff; border: 1px solid #475569;
-      font-size: 16px; font-weight: 900;
-    }
-
     footer {
-      background: #0f172a; border-top: 2px solid #1e293b;
-      padding: 6px 8px; z-index: 10;
+      background: #111827; border-top: 2px solid #374151;
+      padding: 5px 7px calc(5px + env(safe-area-inset-bottom));
+      z-index: 10; flex-shrink: 0;
     }
-    .grid7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin-bottom: 6px; }
-    .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .grid7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin-bottom: 5px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
     button, select, input {
-      background: #1e293b; color: #f8fafc; border: 1px solid #475569;
+      background: #1f2937; color: #f9fafb; border: 1px solid #6b7280;
       border-radius: 6px; padding: 5px 3px; font-size: 11px; font-weight: 800;
     }
-    button.active { background: #22c55e; color: #052e16; border-color: #86efac; }
+    button.active { background: #22c55e; color: #052e16; border-color: #bbf7d0; }
     #panel {
-      display: none; margin-top: 6px; max-height: 28vh; overflow-y: auto;
-      background: #1e293b; border: 1px solid #475569; border-radius: 8px; padding: 8px; font-size: 12px;
+      display: none; margin-top: 5px; max-height: 24dvh; overflow-y: auto;
+      background: #1f2937; border: 1px solid #6b7280; border-radius: 8px; padding: 7px; font-size: 12px;
     }
     #panel.open { display: block; }
-    .line { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid #334155; }
-    #log { margin-top: 5px; font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .line { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid #374151; }
+    #log { margin-top: 4px; font-size: 10px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #toast {
-      position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 2000;
-      display: none; background: #dc2626; color: #fff; padding: 7px 14px; border-radius: 8px;
+      position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 2000;
+      display: none; background: #dc2626; color: #fff; padding: 6px 12px; border-radius: 8px;
       font-size: 12px; font-weight: 800; max-width: 90vw; text-align: center;
     }
   </style>
@@ -68,13 +60,6 @@
   </header>
 
   <div id="toast"></div>
-
-  <div class="zoomBox">
-    <button class="zoomBtn" id="zIn">+</button>
-    <button class="zoomBtn" id="zOut">−</button>
-    <button class="zoomBtn" id="zReset" style="font-size:11px;">1x</button>
-  </div>
-
   <div id="stage"><canvas id="mapCanvas"></canvas></div>
 
   <footer>
@@ -89,7 +74,7 @@
     </div>
     <div class="row">
       <span style="font-size:11px;">Сила: <b id="ratioTxt">45%</b></span>
-      <input id="ratioBar" type="range" min="15" max="85" step="5" value="45" style="width:90px;">
+      <input id="ratioBar" type="range" min="15" max="85" step="5" value="45" style="width:82px;">
       <button id="weapUp">🔫 Оружие</button>
       <button id="openTrade">⚓ Торг</button>
       <button id="openAlly">🤝 Союз</button>
