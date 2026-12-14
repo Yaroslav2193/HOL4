@@ -7,7 +7,6 @@ let ratio = 0.45;
 let panel = null;
 let maskSent = false;
 
-// Камера: зум и смещение карты
 let camScale = 1.0;
 let camX = 0;
 let camY = 0;
@@ -20,14 +19,54 @@ const canvas = document.getElementById('mapCanvas');
 const ctx = canvas.getContext('2d');
 const panelEl = document.getElementById('panel');
 
-// Текстурный слой карты мира (суша как со спутника + синий океан)
 let satCanvas = null;
+let overlayCanvas = null;
+let overlayCtx = null;
+
+function ensureOverlayBuffer(cols, rows) {
+  if (!overlayCanvas || overlayCanvas.width !== cols || overlayCanvas.height !== rows) {
+    overlayCanvas = document.createElement('canvas');
+    overlayCanvas.width = cols;
+    overlayCanvas.height = rows;
+    overlayCtx = overlayCanvas.getContext('2d');
+  }
+}
+
+function redrawAllOverlay() {
+  if (!state || !overlayCanvas) return;
+  overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  const { cols, rows, owners, players } = state;
+  for (let gy = 0; gy < rows; gy++) {
+    for (let gx = 0; gx < cols; gx++) {
+      const ownerId = owners[gy * cols + gx];
+      if (ownerId && players[ownerId]) {
+        overlayCtx.fillStyle = players[ownerId].color;
+        overlayCtx.fillRect(gx, gy, 1, 1);
+      }
+    }
+  }
+}
+
+function applyChangesToOverlay(changes) {
+  if (!state || !overlayCanvas || !Array.isArray(changes)) return;
+  const { cols, owners, players } = state;
+  for (const [i, ownerId] of changes) {
+    owners[i] = ownerId;
+    const gx = i % cols;
+    const gy = Math.floor(i / cols);
+    if (ownerId && players[ownerId]) {
+      overlayCtx.fillStyle = players[ownerId].color;
+      overlayCtx.fillRect(gx, gy, 1, 1);
+    } else {
+      overlayCtx.clearRect(gx, gy, 1, 1);
+    }
+  }
+}
 
 function buildSatelliteTextureAndMask(cols, rows, callback) {
   fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
     .then(r => r.json())
     .then(geo => {
-      // 1. Маска суши (cols x rows)
       const maskOff = document.createElement('canvas');
       maskOff.width = cols;
       maskOff.height = rows;
@@ -65,7 +104,6 @@ function buildSatelliteTextureAndMask(cols, rows, callback) {
         maskArr[i] = mData[i * 4] > 128 ? 1 : 0;
       }
 
-      // 2. Детальная текстура суши и океана (1200x600)
       const tw = 1200;
       const th = 600;
       satCanvas = document.createElement('canvas');
@@ -73,7 +111,6 @@ function buildSatelliteTextureAndMask(cols, rows, callback) {
       satCanvas.height = th;
       const sctx = satCanvas.getContext('2d');
 
-      // Океан
       const seaGrad = sctx.createLinearGradient(0, 0, 0, th);
       seaGrad.addColorStop(0, '#0c4a6e');
       seaGrad.addColorStop(0.5, '#0369a1');
@@ -81,7 +118,6 @@ function buildSatelliteTextureAndMask(cols, rows, callback) {
       sctx.fillStyle = seaGrad;
       sctx.fillRect(0, 0, tw, th);
 
-      // Заполняем сушу природными спутниковыми оттенками (зелёные леса, охристые степи/пустыни)
       sctx.fillStyle = '#2d6a4f';
       for (const feat of geo.features || []) {
         const g = feat.geometry;
@@ -93,25 +129,20 @@ function buildSatelliteTextureAndMask(cols, rows, callback) {
         }
       }
 
-      // Накладываем текстуру рельефа/биомов поверх суши
       const imgData = sctx.getImageData(0, 0, tw, th);
       const px = imgData.data;
       for (let y = 0; y < th; y++) {
         const lat = 90 - (y / th) * 180;
         for (let x = 0; x < tw; x++) {
-          const lon = (x / tw) * 360 - 180;
           const idx4 = (y * tw + x) * 4;
-          // Если пиксель близок к зелёному (суша)
           if (px[idx4 + 1] > px[idx4 + 2] + 15) {
             const noise = Math.sin(x * 0.08) * Math.cos(y * 0.08) + Math.sin(x * 0.23 + y * 0.17) * 0.5;
             const isArid = Math.abs(lat) > 15 && Math.abs(lat) < 33 && noise > 0.25;
             if (isArid) {
-              // Песок / степь
               px[idx4] = Math.min(255, 168 + noise * 25);
               px[idx4 + 1] = Math.min(255, 146 + noise * 20);
               px[idx4 + 2] = Math.min(255, 92 + noise * 15);
             } else {
-              // Тёмно-зелёный и изумрудный лесной покров
               px[idx4] = Math.max(20, Math.min(120, 42 + noise * 16));
               px[idx4 + 1] = Math.max(60, Math.min(185, 118 + noise * 28));
               px[idx4 + 2] = Math.max(30, Math.min(120, 68 + noise * 16));
@@ -177,14 +208,14 @@ function togglePanel(name) {
   }
 }
 
-// Перевод экранных координат в координаты карты с учётом камеры
 function screenToWorld(clientX, clientY) {
   const r = canvas.getBoundingClientRect();
   const sx = clientX - r.left;
   const sy = clientY - r.top;
-  const wx = (sx - camX) / camScale;
-  const wy = (sy - camY) / camScale;
-  return { wx, wy };
+  return {
+    wx: (sx - camX) / camScale,
+    wy: (sy - camY) / camScale
+  };
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -198,9 +229,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (!dragging) return;
   const nx = e.clientX - dragStartX;
   const ny = e.clientY - dragStartY;
-  if (Math.hypot(nx - camX, ny - camY) > 6) {
-    dragMoved = true;
-  }
+  if (Math.hypot(nx - camX, ny - camY) > 6) dragMoved = true;
   if (tool === 'pan' || camScale > 1.05) {
     camX = nx;
     camY = ny;
@@ -233,6 +262,8 @@ canvas.addEventListener('pointerup', (e) => {
 socket.on('init', ({ id, state: s }) => {
   myId = id;
   state = s;
+  ensureOverlayBuffer(s.cols, s.rows);
+  redrawAllOverlay();
   if (!maskSent) {
     buildSatelliteTextureAndMask(s.cols, s.rows, (maskArr) => {
       maskSent = true;
@@ -245,8 +276,25 @@ socket.on('init', ({ id, state: s }) => {
   if (panel) renderPanel();
 });
 
-socket.on('state', (s) => {
+socket.on('fullSync', (s) => {
   state = s;
+  ensureOverlayBuffer(s.cols, s.rows);
+  redrawAllOverlay();
+  updateHud();
+  render();
+  if (panel) renderPanel();
+});
+
+socket.on('delta', (patch) => {
+  if (!state) return;
+  ensureOverlayBuffer(state.cols, state.rows);
+  applyChangesToOverlay(patch.changes);
+  state.players = patch.players;
+  state.buildings = patch.buildings;
+  state.landFronts = patch.landFronts;
+  state.boats = patch.boats;
+  state.trades = patch.trades;
+  state.logs = patch.logs;
   updateHud();
   render();
   if (panel) renderPanel();
@@ -278,7 +326,7 @@ function updateHud() {
 
 function render() {
   if (!state) return;
-  const { cols, rows, owners } = state;
+  const { cols, rows } = state;
   const cw = canvas.width / cols;
   const ch = canvas.height / rows;
 
@@ -289,31 +337,23 @@ function render() {
   ctx.translate(camX, camY);
   ctx.scale(camScale, camScale);
 
-  // 1. Реалистичная спутниковая текстура суши и синий океан
   if (satCanvas) {
     ctx.drawImage(satCanvas, 0, 0, canvas.width, canvas.height);
   }
 
-  // 2. Мелкие ячейки захваченных территорий (без крупнопиксельной сетки на всю карту)
-  for (let gy = 0; gy < rows; gy++) {
-    for (let gx = 0; gx < cols; gx++) {
-      const ownerId = owners[gy * cols + gx];
-      if (!ownerId || !state.players[ownerId]) continue;
-
-      ctx.fillStyle = state.players[ownerId].color;
-      ctx.globalAlpha = 0.55;
-      ctx.fillRect(gx * cw, gy * ch, cw + 0.35, ch + 0.35);
-      ctx.globalAlpha = 1;
-    }
+  if (overlayCanvas) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = 0.58;
+    ctx.drawImage(overlayCanvas, 0, 0, canvas.width, canvas.height);
+    ctx.globalAlpha = 1;
   }
 
-  // 3. Связи инфраструктуры между строениями
   const bMap = {};
   for (const b of state.buildings || []) bMap[b.id] = b;
 
   ctx.save();
   ctx.strokeStyle = '#fde047';
-  ctx.lineWidth = 1.6 / camScale;
+  ctx.lineWidth = 1.5 / camScale;
   ctx.setLineDash([4, 3]);
   for (const b of state.buildings || []) {
     if (b.linkTo && bMap[b.linkTo]) {
@@ -326,7 +366,6 @@ function render() {
   }
   ctx.restore();
 
-  // 4. Города, заводы и порты
   ctx.font = `${Math.max(10, 13 / Math.sqrt(camScale))}px sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -335,15 +374,10 @@ function render() {
     ctx.fillText(icon, (b.gx + 0.5) * cw, (b.gy + 0.5) * ch);
   }
 
-  // 5. Фронты наступления
-  for (const a of state.attacks || []) {
-    const x = (a.gx + 0.5) * cw;
-    const y = (a.gy + 0.5) * ch;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5 / camScale;
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(4, cw * a.radius), 0, Math.PI * 2);
-    ctx.stroke();
+  for (const boat of state.boats || []) {
+    const x = (boat.curGx + 0.5) * cw;
+    const y = (boat.curGy + 0.5) * ch;
+    ctx.fillText('⛵', x, y);
   }
 
   ctx.restore();
