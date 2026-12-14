@@ -9,28 +9,93 @@ const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Намного мельче: 1440x720
-const COLS = 1440;
-const ROWS = 720;
+// Мелкие ячейки (960x480) — баланс детализации и производительности на телефоне
+const COLS = 960;
+const ROWS = 480;
 const COLORS = ['#22c55e', '#3b82f6', '#ef4444', '#eab308', '#a855f7', '#06b6d4', '#f97316', '#ec4899'];
+
+function buildServerLandMask() {
+  const mask = new Uint8Array(COLS * ROWS);
+  // Строим подробную маску материков по географическим полигонам на сервере
+  const continents = [
+    // Северная Америка
+    [[-168, 71], [-140, 70], [-125, 69], [-95, 70], [-82, 66], [-78, 54], [-60, 47], [-66, 43], [-75, 35], [-81, 25], [-83, 29], [-90, 29], [-97, 26], [-96, 19], [-87, 21], [-83, 10], [-78, 8], [-86, 12], [-95, 16], [-105, 20], [-110, 24], [-115, 31], [-124, 40], [-125, 49], [-135, 58], [-150, 61], [-162, 55], [-166, 61]],
+    // Гренландия (на карте рисуется белым льдом, но это суша)
+    [[-73, 77], [-55, 82], [-20, 82], [-18, 70], [-42, 60], [-52, 68], [-68, 75]],
+    // Южная Америка
+    [[-78, 10], [-72, 12], [-62, 10], [-50, 1], [-35, -6], [-39, -14], [-42, -23], [-49, -28], [-53, -34], [-62, -40], [-66, -47], [-68, -55], [-74, -52], [-73, -42], [-71, -30], [-70, -18], [-77, -12], [-81, -5]],
+    // Европа
+    [[-10, 36], [-9, 43], [-2, 43], [3, 43], [1, 47], [-4, 48], [2, 51], [8, 54], [10, 57], [5, 59], [11, 63], [20, 69], [28, 71], [40, 68], [42, 55], [38, 46], [30, 46], [28, 41], [23, 37], [18, 40], [15, 38], [12, 44], [8, 44], [3, 42], [-5, 36]],
+    // Африка
+    [[-17, 15], [-16, 21], [-13, 28], [-6, 36], [10, 37], [12, 33], [25, 32], [32, 31], [35, 22], [43, 12], [51, 12], [49, 5], [41, -3], [40, -15], [35, -24], [28, -33], [18, -34], [15, -26], [12, -16], [13, -6], [9, 1], [9, 6], [2, 6], [-8, 5], [-13, 9]],
+    // Азия / Россия / Ближний Восток / Индия / ЮВА / Китай / Корея / Япония
+    [[40, 68], [58, 70], [72, 72], [105, 77], [140, 73], [170, 66], [162, 55], [142, 53], [136, 44], [130, 43], [127, 35], [129, 38], [122, 40], [118, 39], [122, 31], [117, 23], [109, 21], [106, 10], [100, 13], [103, 2], [98, 6], [96, 16], [88, 22], [80, 13], [77, 8], [72, 20], [66, 25], [57, 25], [51, 29], [48, 30], [36, 36], [35, 32], [33, 36], [27, 37], [40, 42], [48, 46], [54, 38], [62, 55], [60, 65]],
+    // Япония
+    [[130, 31], [136, 34], [141, 36], [145, 43], [140, 42], [136, 37], [131, 33]],
+    // Индонезия / Суматра / Ява / Борнео / Новая Гвинея
+    [[95, 5], [105, -6], [114, -8], [106, -6], [109, -2], [118, 1], [117, 6], [110, 2]],
+    [[131, -1], [141, -3], [148, -9], [141, -8], [134, -4]],
+    // Австралия
+    [[114, -22], [122, -17], [131, -12], [136, -15], [142, -11], [146, -19], [153, -28], [150, -37], [138, -35], [131, -32], [115, -34], [113, -26]],
+    // Антарктида
+    [[-180, -72], [-120, -74], [-60, -66], [-20, -70], [30, -69], [90, -67], [150, -68], [180, -72], [180, -90], [-180, -90]]
+  ];
+
+  // Растеризуем полигоны на сетку COLS x ROWS
+  for (const poly of continents) {
+    let minX = COLS, maxX = 0, minY = ROWS, maxY = 0;
+    const pts = poly.map(([lon, lat]) => {
+      const x = ((lon + 180) / 360) * (COLS - 1);
+      const y = ((90 - lat) / 180) * (ROWS - 1);
+      if (x < minX) minX = Math.floor(x);
+      if (x > maxX) maxX = Math.ceil(x);
+      if (y < minY) minY = Math.floor(y);
+      if (y > maxY) maxY = Math.ceil(y);
+      return [x, y];
+    });
+
+    minX = Math.max(0, minX);
+    maxX = Math.min(COLS - 1, maxX);
+    minY = Math.max(0, minY);
+    maxY = Math.min(ROWS - 1, maxY);
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const xi = pts[i][0], yi = pts[i][1];
+          const xj = pts[j][0], yj = pts[j][1];
+          const intersect = ((yi > y) !== (yj > y)) &&
+            (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi);
+          if (intersect) inside = !inside;
+        }
+        if (inside) {
+          mask[y * COLS + x] = 1;
+        }
+      }
+    }
+  }
+
+  return mask;
+}
+
+const SERVER_LAND = buildServerLandMask();
 
 function createState() {
   return {
     cols: COLS,
     rows: ROWS,
-    land: new Array(COLS * ROWS).fill(0),
     owners: new Array(COLS * ROWS).fill(null),
-    players: {}, // id -> { id, name, color, isBot, troops, money, goods, weaponLv, allianceId }
-    buildings: [], // { id, ownerId, type: 'city'|'factory'|'port', gx, gy, linkTo }
-    landFronts: [], // { id, attackerId, targetGx, targetGy, troops, acc }
-    boats: [], // { id, attackerId, startGx, startGy, curGx, curGy, targetGx, targetGy, troops }
+    players: {},
+    buildings: [],
+    landFronts: [],
+    boats: [],
     trades: [],
     logs: ['Нажми на сушу, чтобы появиться на маленьком участке с 1 000 войск!']
   };
 }
 
 let state = createState();
-let landReady = false;
 let dirtyPixels = new Set();
 
 function log(msg) {
@@ -47,15 +112,27 @@ function valid(gx, gy) {
 }
 
 function isLand(gx, gy) {
-  return valid(gx, gy) && state.land[idx(gx, gy)] === 1;
+  if (!valid(gx, gy)) return false;
+  if (SERVER_LAND[idx(gx, gy)] === 1) return true;
+  // Небольшой допуск у береговой линии, чтобы клик по краю суши всегда срабатывал
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const nx = gx + dx;
+      const ny = gy + dy;
+      if (valid(nx, ny) && SERVER_LAND[idx(nx, ny)] === 1) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isCoastal(gx, gy) {
   if (!isLand(gx, gy)) return false;
-  for (let dy = -4; dy <= 4; dy++) {
-    for (let dx = -4; dx <= 4; dx++) {
+  for (let dy = -3; dy <= 3; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
       if (dx === 0 && dy === 0) continue;
-      if (valid(gx + dx, gy + dy) && state.land[idx(gx + dx, gy + dy)] === 0) {
+      if (valid(gx + dx, gy + dy) && SERVER_LAND[idx(gx + dx, gy + dy)] === 0) {
         return true;
       }
     }
@@ -100,16 +177,16 @@ function allied(a, b) {
 function spawnPatch(playerId, gx, gy) {
   const p = state.players[playerId];
   if (!p) return { ok: false, msg: 'Игрок не найден' };
-  if (!isLand(gx, gy)) return { ok: false, msg: 'Появляться можно только на суше!' };
+  if (!isLand(gx, gy)) return { ok: false, msg: 'Нажми именно на сушу (зелёную или белую)!' };
 
   let placed = 0;
-  const r = 10;
+  const r = 7;
   for (let dy = -r; dy <= r; dy++) {
     for (let dx = -r; dx <= r; dx++) {
       if (dx * dx + dy * dy <= r * r) {
         const nx = gx + dx;
         const ny = gy + dy;
-        if (isLand(nx, ny)) {
+        if (valid(nx, ny) && SERVER_LAND[idx(nx, ny)] === 1) {
           const cur = state.owners[idx(nx, ny)];
           if (!cur || cur === playerId) {
             setOwner(nx, ny, playerId);
@@ -118,6 +195,12 @@ function spawnPatch(playerId, gx, gy) {
         }
       }
     }
+  }
+
+  // Если попали на самый край берега, ставим хотя бы центральный пиксель
+  if (placed === 0) {
+    setOwner(gx, gy, playerId);
+    placed = 1;
   }
 
   p.troops = Math.max(p.troops, 1000);
@@ -129,25 +212,24 @@ function spawnPatch(playerId, gx, gy) {
 
 function seedBots() {
   const spots = [
-    { id: 'bot_1', name: 'Бот 1', color: '#ef4444', gx: 756, gy: 207 },
-    { id: 'bot_2', name: 'Бот 2', color: '#eab308', gx: 780, gy: 315 }
+    { id: 'bot_1', name: 'Бот 1', color: '#ef4444', gx: 504, gy: 138 },
+    { id: 'bot_2', name: 'Бот 2', color: '#eab308', gx: 520, gy: 210 }
   ];
   for (const s of spots) {
     state.players[s.id] = {
       id: s.id, name: s.name, color: s.color, isBot: true,
       troops: 1000, money: 900, goods: 25, weaponLv: 1, allianceId: null
     };
-    if (isLand(s.gx, s.gy)) {
-      spawnPatch(s.id, s.gx, s.gy);
-    }
+    spawnPatch(s.id, s.gx, s.gy);
   }
 }
+seedBots();
 
 function nearestOwnedBorderTo(playerId, tx, ty) {
   let best = null;
   let bestD = Infinity;
-  for (let gy = 0; gy < ROWS; gy += 6) {
-    for (let gx = 0; gx < COLS; gx += 6) {
+  for (let gy = 0; gy < ROWS; gy += 4) {
+    for (let gx = 0; gx < COLS; gx += 4) {
       if (state.owners[idx(gx, gy)] === playerId) {
         const d = Math.hypot(gx - tx, gy - ty);
         if (d < bestD) {
@@ -174,7 +256,7 @@ function launchAttack(attackerId, tx, ty, ratio = 0.45) {
   if (sent < 120) return { ok: false, msg: 'Нужно минимум 120 бойцов для атаки!' };
 
   const nearest = nearestOwnedBorderTo(attackerId, tx, ty);
-  const isFarOrSea = !nearest || nearest.dist > 110;
+  const isFarOrSea = !nearest || nearest.dist > 72;
 
   if (isFarOrSea) {
     const port = findPortCell(attackerId);
@@ -232,8 +314,8 @@ setInterval(() => {
       if (px === 0) continue;
       const inf = getInfra(p.id);
 
-      p.troops += Math.round((10 + px * 0.015 + inf.cities * 14) * inf.mult);
-      p.money += Math.round((12 + px * 0.012 + inf.ports * 15 + inf.factories * 12) * inf.mult);
+      p.troops += Math.round((10 + px * 0.03 + inf.cities * 14) * inf.mult);
+      p.money += Math.round((12 + px * 0.025 + inf.ports * 15 + inf.factories * 12) * inf.mult);
       if (inf.factories > 0) {
         p.goods += Math.max(1, Math.round(inf.factories * 1.4 * inf.mult));
       }
@@ -251,7 +333,7 @@ setInterval(() => {
     const dx = b.targetGx - b.curGx;
     const dy = b.targetGy - b.curGy;
     const dist = Math.hypot(dx, dy);
-    const speed = 9.5;
+    const speed = 6.2;
 
     if (dist <= speed) {
       state.landFronts.push({
@@ -281,17 +363,17 @@ setInterval(() => {
     }
 
     const power = f.troops * (1 + (att.weaponLv - 1) * 0.25);
-    const pace = Math.min(2.8, Math.max(0.7, power / 900));
-    f.acc += 1.2 * pace;
+    const pace = Math.min(2.5, Math.max(0.6, power / 900));
+    f.acc += 1.0 * pace;
 
     while (f.acc >= 1 && f.troops > 0) {
       f.acc -= 1;
 
       const frontier = [];
-      const minX = Math.max(1, Math.min(f.targetGx - 90, COLS - 2));
-      const maxX = Math.min(COLS - 2, Math.max(f.targetGx + 90, 1));
-      const minY = Math.max(1, Math.min(f.targetGy - 70, ROWS - 2));
-      const maxY = Math.min(ROWS - 2, Math.max(f.targetGy + 70, 1));
+      const minX = Math.max(1, Math.min(f.targetGx - 65, COLS - 2));
+      const maxX = Math.min(COLS - 2, Math.max(f.targetGx + 65, 1));
+      const minY = Math.max(1, Math.min(f.targetGy - 50, ROWS - 2));
+      const maxY = Math.min(ROWS - 2, Math.max(f.targetGy + 50, 1));
 
       for (let gy = minY; gy <= maxY; gy++) {
         for (let gx = minX; gx <= maxX; gx++) {
@@ -323,22 +405,22 @@ setInterval(() => {
       }
 
       frontier.sort((a, b) => a.dTarget - b.dTarget);
-      const steps = Math.min(7, frontier.length);
+      const steps = Math.min(4, frontier.length);
 
       for (let s = 0; s < steps && f.troops > 0; s++) {
         const cell = frontier[s];
         const def = cell.curOwner ? state.players[cell.curOwner] : null;
-        const defStrength = (cell.curOwner ? 24 : 11) * (1 + ((def?.weaponLv || 1) - 1) * 0.25);
+        const defStrength = (cell.curOwner ? 36 : 16) * (1 + ((def?.weaponLv || 1) - 1) * 0.25);
 
         if (power >= defStrength) {
-          const loss = Math.max(2, Math.floor(defStrength * 0.35));
+          const loss = Math.max(4, Math.floor(defStrength * 0.42));
           f.troops = Math.max(0, f.troops - loss);
           setOwner(cell.gx, cell.gy, f.attackerId);
           if (def && def.troops > 10) {
-            def.troops = Math.max(0, def.troops - 3);
+            def.troops = Math.max(0, def.troops - 5);
           }
         } else {
-          f.troops -= Math.max(15, Math.floor(defStrength * 0.65));
+          f.troops -= Math.max(18, Math.floor(defStrength * 0.7));
           if (f.troops <= 0 && !att.isBot) {
             log(`💀 ${att.name} проиграл бой на фронте: не хватило войск или оружия.`);
           }
@@ -384,15 +466,6 @@ io.on('connection', (socket) => {
   };
 
   socket.emit('init', { id: socket.id, state });
-
-  socket.on('syncLandMask', (maskArr) => {
-    if (Array.isArray(maskArr) && maskArr.length === COLS * ROWS && !landReady) {
-      state.land = maskArr.map(v => (v ? 1 : 0));
-      landReady = true;
-      seedBots();
-      io.emit('fullSync', state);
-    }
-  });
 
   socket.on('clickCell', ({ gx, gy, tool, ratio }) => {
     const p = state.players[socket.id];
