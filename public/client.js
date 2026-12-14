@@ -7,52 +7,121 @@ let ratio = 0.45;
 let panel = null;
 let maskSent = false;
 
+// Камера: зум и смещение карты
+let camScale = 1.0;
+let camX = 0;
+let camY = 0;
+let dragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let dragMoved = false;
+
 const canvas = document.getElementById('mapCanvas');
 const ctx = canvas.getContext('2d');
 const panelEl = document.getElementById('panel');
 
-// Строим точную маску суши/океана по реальной карте мира (GeoJSON)
-function buildRealWorldMask(cols, rows, callback) {
+// Текстурный слой карты мира (суша как со спутника + синий океан)
+let satCanvas = null;
+
+function buildSatelliteTextureAndMask(cols, rows, callback) {
   fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
     .then(r => r.json())
     .then(geo => {
-      const off = document.createElement('canvas');
-      off.width = cols;
-      off.height = rows;
-      const octx = off.getContext('2d');
-      octx.fillStyle = '#000000';
-      octx.fillRect(0, 0, cols, rows);
+      // 1. Маска суши (cols x rows)
+      const maskOff = document.createElement('canvas');
+      maskOff.width = cols;
+      maskOff.height = rows;
+      const mctx = maskOff.getContext('2d');
+      mctx.fillStyle = '#000';
+      mctx.fillRect(0, 0, cols, rows);
+      mctx.fillStyle = '#fff';
 
-      octx.fillStyle = '#ffffff';
-      const drawRing = (ring) => {
+      const traceRing = (ctxTarget, ring, w, h) => {
         if (!Array.isArray(ring) || ring.length === 0) return;
-        octx.beginPath();
+        ctxTarget.beginPath();
         ring.forEach(([lon, lat], idx) => {
-          const x = ((lon + 180) / 360) * cols;
-          const y = ((90 - lat) / 180) * rows;
-          if (idx === 0) octx.moveTo(x, y);
-          else octx.lineTo(x, y);
+          const x = ((lon + 180) / 360) * w;
+          const y = ((90 - lat) / 180) * h;
+          if (idx === 0) ctxTarget.moveTo(x, y);
+          else ctxTarget.lineTo(x, y);
         });
-        octx.closePath();
-        octx.fill();
+        ctxTarget.closePath();
+        ctxTarget.fill();
       };
 
       for (const feat of geo.features || []) {
         const g = feat.geometry;
         if (!g) continue;
         if (g.type === 'Polygon') {
-          (g.coordinates || []).forEach(drawRing);
+          (g.coordinates || []).forEach(ring => traceRing(mctx, ring, cols, rows));
         } else if (g.type === 'MultiPolygon') {
-          (g.coordinates || []).forEach(poly => (poly || []).forEach(drawRing));
+          (g.coordinates || []).forEach(poly => (poly || []).forEach(ring => traceRing(mctx, ring, cols, rows)));
         }
       }
 
-      const img = octx.getImageData(0, 0, cols, rows).data;
-      const arr = new Array(cols * rows).fill(0);
+      const mData = mctx.getImageData(0, 0, cols, rows).data;
+      const maskArr = new Array(cols * rows).fill(0);
       for (let i = 0; i < cols * rows; i++) {
-        arr[i] = img[i * 4] > 128 ? 1 : 0;
+        maskArr[i] = mData[i * 4] > 128 ? 1 : 0;
       }
-      callback(arr);
+
+      // 2. Детальная текстура суши и океана (1200x600)
+      const tw = 1200;
+      const th = 600;
+      satCanvas = document.createElement('canvas');
+      satCanvas.width = tw;
+      satCanvas.height = th;
+      const sctx = satCanvas.getContext('2d');
+
+      // Океан
+      const seaGrad = sctx.createLinearGradient(0, 0, 0, th);
+      seaGrad.addColorStop(0, '#0c4a6e');
+      seaGrad.addColorStop(0.5, '#0369a1');
+      seaGrad.addColorStop(1, '#082f49');
+      sctx.fillStyle = seaGrad;
+      sctx.fillRect(0, 0, tw, th);
+
+      // Заполняем сушу природными спутниковыми оттенками (зелёные леса, охристые степи/пустыни)
+      sctx.fillStyle = '#2d6a4f';
+      for (const feat of geo.features || []) {
+        const g = feat.geometry;
+        if (!g) continue;
+        if (g.type === 'Polygon') {
+          (g.coordinates || []).forEach(ring => traceRing(sctx, ring, tw, th));
+        } else if (g.type === 'MultiPolygon') {
+          (g.coordinates || []).forEach(poly => (poly || []).forEach(ring => traceRing(sctx, ring, tw, th)));
+        }
+      }
+
+      // Накладываем текстуру рельефа/биомов поверх суши
+      const imgData = sctx.getImageData(0, 0, tw, th);
+      const px = imgData.data;
+      for (let y = 0; y < th; y++) {
+        const lat = 90 - (y / th) * 180;
+        for (let x = 0; x < tw; x++) {
+          const lon = (x / tw) * 360 - 180;
+          const idx4 = (y * tw + x) * 4;
+          // Если пиксель близок к зелёному (суша)
+          if (px[idx4 + 1] > px[idx4 + 2] + 15) {
+            const noise = Math.sin(x * 0.08) * Math.cos(y * 0.08) + Math.sin(x * 0.23 + y * 0.17) * 0.5;
+            const isArid = Math.abs(lat) > 15 && Math.abs(lat) < 33 && noise > 0.25;
+            if (isArid) {
+              // Песок / степь
+              px[idx4] = Math.min(255, 168 + noise * 25);
+              px[idx4 + 1] = Math.min(255, 146 + noise * 20);
+              px[idx4 + 2] = Math.min(255, 92 + noise * 15);
+            } else {
+              // Тёмно-зелёный и изумрудный лесной покров
+              px[idx4] = Math.max(20, Math.min(120, 42 + noise * 16));
+              px[idx4 + 1] = Math.max(60, Math.min(185, 118 + noise * 28));
+              px[idx4 + 2] = Math.max(30, Math.min(120, 68 + noise * 16));
+            }
+          }
+        }
+      }
+      sctx.putImageData(imgData, 0, 0);
+
+      callback(maskArr);
     })
     .catch(() => {});
 }
@@ -65,6 +134,20 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 resize();
+
+document.getElementById('zIn').addEventListener('click', () => {
+  camScale = Math.min(5, camScale * 1.35);
+  render();
+});
+document.getElementById('zOut').addEventListener('click', () => {
+  camScale = Math.max(1, camScale / 1.35);
+  if (camScale === 1) { camX = 0; camY = 0; }
+  render();
+});
+document.getElementById('zReset').addEventListener('click', () => {
+  camScale = 1; camX = 0; camY = 0;
+  render();
+});
 
 document.querySelectorAll('[data-tool]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -94,13 +177,47 @@ function togglePanel(name) {
   }
 }
 
-canvas.addEventListener('pointerdown', (e) => {
-  if (!state) return;
+// Перевод экранных координат в координаты карты с учётом камеры
+function screenToWorld(clientX, clientY) {
   const r = canvas.getBoundingClientRect();
+  const sx = clientX - r.left;
+  const sy = clientY - r.top;
+  const wx = (sx - camX) / camScale;
+  const wy = (sy - camY) / camScale;
+  return { wx, wy };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = true;
+  dragMoved = false;
+  dragStartX = e.clientX - camX;
+  dragStartY = e.clientY - camY;
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const nx = e.clientX - dragStartX;
+  const ny = e.clientY - dragStartY;
+  if (Math.hypot(nx - camX, ny - camY) > 6) {
+    dragMoved = true;
+  }
+  if (tool === 'pan' || camScale > 1.05) {
+    camX = nx;
+    camY = ny;
+    render();
+  }
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  const wasPan = dragging && dragMoved && (tool === 'pan' || camScale > 1.05);
+  dragging = false;
+  if (wasPan || !state) return;
+
+  const { wx, wy } = screenToWorld(e.clientX, e.clientY);
   const cw = canvas.width / state.cols;
   const ch = canvas.height / state.rows;
-  const gx = Math.floor((e.clientX - r.left) / cw);
-  const gy = Math.floor((e.clientY - r.top) / ch);
+  const gx = Math.floor(wx / cw);
+  const gy = Math.floor(wy / ch);
 
   if (gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows) {
     socket.emit('clickCell', { gx, gy, tool, ratio });
@@ -117,9 +234,10 @@ socket.on('init', ({ id, state: s }) => {
   myId = id;
   state = s;
   if (!maskSent) {
-    buildRealWorldMask(s.cols, s.rows, (maskArr) => {
+    buildSatelliteTextureAndMask(s.cols, s.rows, (maskArr) => {
       maskSent = true;
       socket.emit('syncLandMask', maskArr);
+      render();
     });
   }
   updateHud();
@@ -160,51 +278,42 @@ function updateHud() {
 
 function render() {
   if (!state) return;
-  const { cols, rows, land, owners } = state;
+  const { cols, rows, owners } = state;
   const cw = canvas.width / cols;
   const ch = canvas.height / rows;
 
-  // Синий океан
-  ctx.fillStyle = '#125b8a';
+  ctx.fillStyle = '#082f49';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Реальная зелёная суша со спутника + захваченные пиксели
+  ctx.save();
+  ctx.translate(camX, camY);
+  ctx.scale(camScale, camScale);
+
+  // 1. Реалистичная спутниковая текстура суши и синий океан
+  if (satCanvas) {
+    ctx.drawImage(satCanvas, 0, 0, canvas.width, canvas.height);
+  }
+
+  // 2. Мелкие ячейки захваченных территорий (без крупнопиксельной сетки на всю карту)
   for (let gy = 0; gy < rows; gy++) {
     for (let gx = 0; gx < cols; gx++) {
-      const i = gy * cols + gx;
-      const isL = land && land[i] === 1;
-      const ownerId = owners[i];
+      const ownerId = owners[gy * cols + gx];
+      if (!ownerId || !state.players[ownerId]) continue;
 
-      if (ownerId && state.players[ownerId]) {
-        ctx.fillStyle = state.players[ownerId].color;
-        ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.ceil(ch));
-
-        // Пиксельная граница вокруг занятых территорий (как на твоих скриншотах)
-        const nSame = (dx, dy) => {
-          const nx = gx + dx, ny = gy + dy;
-          if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) return true;
-          return owners[ny * cols + nx] === ownerId;
-        };
-        ctx.fillStyle = '#111827';
-        if (!nSame(0, -1)) ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.max(1.5, ch * 0.25));
-        if (!nSame(0, 1))  ctx.fillRect(gx * cw, (gy + 1) * ch - Math.max(1.5, ch * 0.25), Math.ceil(cw), Math.max(1.5, ch * 0.25));
-        if (!nSame(-1, 0)) ctx.fillRect(gx * cw, gy * ch, Math.max(1.5, cw * 0.25), Math.ceil(ch));
-        if (!nSame(1, 0))  ctx.fillRect((gx + 1) * cw - Math.max(1.5, cw * 0.25), gy * ch, Math.max(1.5, cw * 0.25), Math.ceil(ch));
-      } else if (isL) {
-        const tone = (gx * 3 + gy * 5) % 3;
-        ctx.fillStyle = tone === 0 ? '#3f8f4e' : (tone === 1 ? '#4ea358' : '#5bb362');
-        ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.ceil(ch));
-      }
+      ctx.fillStyle = state.players[ownerId].color;
+      ctx.globalAlpha = 0.55;
+      ctx.fillRect(gx * cw, gy * ch, cw + 0.35, ch + 0.35);
+      ctx.globalAlpha = 1;
     }
   }
 
-  // Связи инфраструктуры между строениями
+  // 3. Связи инфраструктуры между строениями
   const bMap = {};
   for (const b of state.buildings || []) bMap[b.id] = b;
 
   ctx.save();
   ctx.strokeStyle = '#fde047';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.6 / camScale;
   ctx.setLineDash([4, 3]);
   for (const b of state.buildings || []) {
     if (b.linkTo && bMap[b.linkTo]) {
@@ -217,8 +326,8 @@ function render() {
   }
   ctx.restore();
 
-  // Строения игрока (город, завод, порт)
-  ctx.font = 'bold 12px sans-serif';
+  // 4. Города, заводы и порты
+  ctx.font = `${Math.max(10, 13 / Math.sqrt(camScale))}px sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const b of state.buildings || []) {
@@ -226,16 +335,18 @@ function render() {
     ctx.fillText(icon, (b.gx + 0.5) * cw, (b.gy + 0.5) * ch);
   }
 
-  // Активные попиксельные атаки
+  // 5. Фронты наступления
   for (const a of state.attacks || []) {
     const x = (a.gx + 0.5) * cw;
     const y = (a.gy + 0.5) * ch;
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.5 / camScale;
     ctx.beginPath();
-    ctx.arc(x, y, Math.max(5, cw * 1.3), 0, Math.PI * 2);
+    ctx.arc(x, y, Math.max(4, cw * a.radius), 0, Math.PI * 2);
     ctx.stroke();
   }
+
+  ctx.restore();
 }
 
 function renderPanel() {
