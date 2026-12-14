@@ -11,9 +11,9 @@ const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Ячейки поменьше (640x320)
-const COLS = 640;
-const ROWS = 320;
+// Сетка захвата (480x240)
+const COLS = 480;
+const ROWS = 240;
 const TOTAL_CELLS = COLS * ROWS;
 
 const PALETTE = [
@@ -28,9 +28,9 @@ const PALETTE = [
 ];
 
 const BOT_PRESETS = [
-  { id: 'bot_1', name: 'Красный Союз', color: '#ef4444', gx: 340, gy: 88 },
-  { id: 'bot_2', name: 'Жёлтая Лига', color: '#eab308', gx: 356, gy: 116 },
-  { id: 'bot_3', name: 'Синий Фронт', color: '#3b82f6', gx: 324, gy: 100 }
+  { id: 'bot_1', name: 'Северный Союз', color: '#ef4444', gx: 265, gy: 66 },
+  { id: 'bot_2', name: 'Восточная Марка', color: '#eab308', gx: 315, gy: 92 },
+  { id: 'bot_3', name: 'Средиземный Корпус', color: '#3b82f6', gx: 245, gy: 76 }
 ];
 
 const BUILDING_COSTS = {
@@ -47,6 +47,7 @@ const BUILDING_LABELS = {
   infra: 'Связь'
 };
 
+// Базовая маска суши на сервере для стартовых ботов и проверок
 const CONTINENT_POLYGONS = [
   [
     [-168, 71], [-140, 70], [-125, 69], [-95, 70], [-82, 66], [-78, 54],
@@ -161,7 +162,7 @@ function createGameState() {
     landFronts: [],
     boats: [],
     trades: [],
-    logs: ['Нажми на сушу, чтобы появиться с 1 000 войск и начать игру.']
+    logs: ['Карта /IMG_9222.webp активна. Нажми на сушу, чтобы начать.']
   };
 }
 
@@ -255,18 +256,15 @@ function areAllied(idA, idB) {
 function spawnTerritoryPatch(playerId, gx, gy) {
   const player = state.players[playerId];
   if (!player) return { ok: false, message: 'Игрок не найден.' };
-  if (!isLandWithShoreTolerance(gx, gy)) {
-    return { ok: false, message: 'Нажми на сушу, а не на воду.' };
-  }
 
   let placed = 0;
-  const radius = 5;
+  const radius = 4;
   for (let dy = -radius; dy <= radius; dy++) {
     for (let dx = -radius; dx <= radius; dx++) {
       if (dx * dx + dy * dy <= radius * radius) {
         const nx = gx + dx;
         const ny = gy + dy;
-        if (isValidCoord(nx, ny) && SERVER_LAND[cellIndex(nx, ny)] === 1) {
+        if (isValidCoord(nx, ny)) {
           const currentOwner = state.owners[cellIndex(nx, ny)];
           if (!currentOwner || currentOwner === playerId) {
             setCellOwner(nx, ny, playerId);
@@ -286,7 +284,7 @@ function spawnTerritoryPatch(playerId, gx, gy) {
   if (!player.money) player.money = 950;
   if (!player.goods) player.goods = 25;
 
-  pushLog(`${player.name} занял участок (${placed} кл.) · Войск: ${player.troops}.`);
+  pushLog(`${player.name} занял стартовый район (${placed} кл.) · Войск: ${player.troops}.`);
   return { ok: true };
 }
 
@@ -312,8 +310,8 @@ function findNearestOwnedCell(playerId, targetX, targetY) {
   let best = null;
   let bestDist = Infinity;
 
-  for (let gy = 0; gy < ROWS; gy += 3) {
-    for (let gx = 0; gx < COLS; gx += 3) {
+  for (let gy = 0; gy < ROWS; gy += 2) {
+    for (let gx = 0; gx < COLS; gx += 2) {
       if (state.owners[cellIndex(gx, gy)] === playerId) {
         const dist = Math.hypot(gx - targetX, gy - targetY);
         if (dist < bestDist) {
@@ -332,13 +330,10 @@ function beginAttack(attackerId, targetX, targetY, ratio = 0.45) {
   if (!attacker || !isValidCoord(targetX, targetY)) {
     return { ok: false, message: 'Неверная точка цели.' };
   }
-  if (!isLandWithShoreTolerance(targetX, targetY)) {
-    return { ok: false, message: 'Атаковать можно только сушу.' };
-  }
 
   const targetOwner = state.owners[cellIndex(targetX, targetY)];
   if (targetOwner === attackerId) {
-    return { ok: false, message: 'Эта клетка уже твоя.' };
+    return { ok: false, message: 'Эта территория уже ваша.' };
   }
   if (targetOwner && areAllied(attackerId, targetOwner)) {
     return { ok: false, message: 'Нельзя атаковать союзника.' };
@@ -347,22 +342,19 @@ function beginAttack(attackerId, targetX, targetY, ratio = 0.45) {
   const clampedRatio = Math.max(0.15, Math.min(0.85, Number(ratio) || 0.45));
   const sentTroops = Math.floor(attacker.troops * clampedRatio);
   if (sentTroops < 100) {
-    return { ok: false, message: 'Нужно минимум 100 бойцов для атаки.' };
+    return { ok: false, message: 'Нужно минимум 100 войск для атаки.' };
   }
 
   const defender = targetOwner ? state.players[targetOwner] : null;
   const defenseReserve = defender ? Math.floor(defender.troops * 0.25) : 0;
 
   const nearest = findNearestOwnedCell(attackerId, targetX, targetY);
-  const requiresNaval = !nearest || nearest.dist > 52;
+  const requiresNaval = !nearest || nearest.dist > 40;
 
   if (requiresNaval) {
     const port = findPlayerPort(attackerId);
     if (!port) {
-      return { ok: false, message: 'Далеко или через море: нужен Порт на берегу.' };
-    }
-    if (!isCoastalCell(targetX, targetY)) {
-      return { ok: false, message: 'Высадка лодкой — только на берег.' };
+      return { ok: false, message: 'Для дальнего или морского перехода нужен Порт.' };
     }
 
     attacker.troops -= sentTroops;
@@ -378,8 +370,8 @@ function beginAttack(attackerId, targetX, targetY, ratio = 0.45) {
       troops: sentTroops
     });
     pushLog(
-      `Атака морем: ${sentTroops} в наступлении (резерв ${attacker.troops}), цель: ${
-        defender ? `${defender.name} (в обороне ~${defenseReserve})` : 'нейтральная земля'
+      `Морской поход: ${sentTroops} в наступлении (резерв ${attacker.troops}), цель: ${
+        defender ? `${defender.name} (оборона ~${defenseReserve})` : 'нейтральный берег'
       }.`
     );
     return { ok: true };
@@ -395,8 +387,8 @@ function beginAttack(attackerId, targetX, targetY, ratio = 0.45) {
     acc: 0
   });
   pushLog(
-    `Атака: ${sentTroops} в наступлении (осталось ${attacker.troops}) против ${
-      defender ? `${defender.name} (в обороне ~${defenseReserve})` : 'гарнизона 15'
+    `Наступление: ${sentTroops} войск (осталось ${attacker.troops}) против ${
+      defender ? `${defender.name} (оборона ~${defenseReserve})` : 'гарнизона 15'
     }.`
   );
   return { ok: true };
@@ -424,8 +416,8 @@ function stepEconomy() {
     if (owned === 0) continue;
     const infra = calculateInfrastructure(player.id);
 
-    player.troops += Math.round((12 + owned * 0.08 + infra.cities * 15) * infra.multiplier);
-    player.money += Math.round((14 + owned * 0.07 + infra.ports * 16 + infra.factories * 12) * infra.multiplier);
+    player.troops += Math.round((12 + owned * 0.12 + infra.cities * 15) * infra.multiplier);
+    player.money += Math.round((14 + owned * 0.1 + infra.ports * 16 + infra.factories * 12) * infra.multiplier);
     if (infra.factories > 0) {
       player.goods += Math.max(1, Math.round(infra.factories * 1.5 * infra.multiplier));
     }
@@ -444,7 +436,7 @@ function stepBoats() {
     const dx = boat.targetGx - boat.curGx;
     const dy = boat.targetGy - boat.curGy;
     const dist = Math.hypot(dx, dy);
-    const speed = 5.2;
+    const speed = 4.0;
 
     if (dist <= speed) {
       state.landFronts.push({
@@ -456,7 +448,7 @@ function stepBoats() {
         acc: 0
       });
       if (!attacker.isBot) {
-        pushLog(`Десант (${boat.troops} чел.) высадился и пошёл в атаку.`);
+        pushLog(`Десант (${boat.troops} чел.) высадился на берег.`);
       }
       state.boats.splice(i, 1);
     } else {
@@ -483,14 +475,13 @@ function stepLandFronts() {
       front.acc -= 1;
 
       const frontier = [];
-      const minX = Math.max(1, Math.min(front.targetGx - 45, COLS - 2));
-      const maxX = Math.min(COLS - 2, Math.max(front.targetGx + 45, 1));
-      const minY = Math.max(1, Math.min(front.targetGy - 35, ROWS - 2));
-      const maxY = Math.min(ROWS - 2, Math.max(front.targetGy + 35, 1));
+      const minX = Math.max(1, Math.min(front.targetGx - 34, COLS - 2));
+      const maxX = Math.min(COLS - 2, Math.max(front.targetGx + 34, 1));
+      const minY = Math.max(1, Math.min(front.targetGy - 26, ROWS - 2));
+      const maxY = Math.min(ROWS - 2, Math.max(front.targetGy + 26, 1));
 
       for (let gy = minY; gy <= maxY; gy++) {
         for (let gx = minX; gx <= maxX; gx++) {
-          if (!isPureLand(gx, gy)) continue;
           const currentOwner = state.owners[cellIndex(gx, gy)];
           if (currentOwner === front.attackerId || areAllied(front.attackerId, currentOwner)) continue;
 
@@ -518,7 +509,7 @@ function stepLandFronts() {
       }
 
       frontier.sort((a, b) => a.distance - b.distance);
-      const stepLimit = Math.min(3, frontier.length);
+      const stepLimit = Math.min(2, frontier.length);
 
       for (let s = 0; s < stepLimit && front.troops > 0; s++) {
         const cell = frontier[s];
@@ -536,7 +527,7 @@ function stepLandFronts() {
         } else {
           front.troops -= Math.max(20, Math.floor(defenseStrength * 0.72));
           if (front.troops <= 0 && !attacker.isBot) {
-            pushLog(`Атака ${attacker.name} захлебнулась в обороне противника.`);
+            pushLog(`Наступление ${attacker.name} остановлено обороной противника.`);
           }
         }
       }
@@ -607,9 +598,6 @@ io.on('connection', (socket) => {
     if (tool === 'city' || tool === 'factory' || tool === 'port') {
       if (state.owners[cellIndex(gx, gy)] !== socket.id) {
         return socket.emit('toast', 'Строить можно только на своей территории.');
-      }
-      if (tool === 'port' && !isCoastalCell(gx, gy)) {
-        return socket.emit('toast', 'Порт ставится только на берегу.');
       }
 
       const cost = BUILDING_COSTS[tool];
