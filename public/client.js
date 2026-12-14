@@ -1,313 +1,302 @@
 const socket = io();
 
 let myId = null;
-let serverState = null;
-let geoData = null;
-let countriesLayer = null;
-let battleOverlaysLayer = null;
-let spawnMode = false;
-let activePane = null;
+let state = null;
+let currentTool = 'attack';
 let sendRatio = 0.45;
+let activePanel = null;
 
-// Локально сглаженные значения для плавной анимации (60 FPS)
-const smoothProgress = {}; // battleId -> visual captureProgress (0..100)
-
-const map = L.map('map', {
-  center: [48, 15],
-  zoom: 4,
-  minZoom: 2,
-  maxZoom: 7,
-  zoomControl: false
-});
-
-// Чистый мультяшный океан без мелких надписей городов
-L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}{r}.png', {
-  subdomains: 'abcd',
-  maxZoom: 19
-}).addTo(map);
-
-battleOverlaysLayer = L.layerGroup().addTo(map);
-
-fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
-  .then(r => r.json())
-  .then(d => {
-    geoData = d;
-    rebuildCountriesLayer();
-  })
-  .catch(() => {});
-
-const spawnBtn = document.getElementById('spawnBtn');
+const canvas = document.getElementById('worldCanvas');
+const ctx = canvas.getContext('2d');
 const drawer = document.getElementById('drawer');
 
-spawnBtn.addEventListener('click', () => {
-  spawnMode = !spawnMode;
-  spawnBtn.classList.toggle('active', spawnMode);
+// Предвычисляем маску суши (зелёная как со спутника) и океана (синий)
+let landMask = null;
+
+function buildLandMask(cols, rows) {
+  const mask = new Uint8Array(cols * rows);
+  for (let gy = 0; gy < rows; gy++) {
+    const lat = 80 - (gy / rows) * 160;
+    for (let gx = 0; gx < cols; gx++) {
+      const lon = (gx / cols) * 360 - 180;
+      let land = false;
+
+      if (lat > 15 && lat < 70 && lon > -165 && lon < -55) {
+        if (!(lat < 25 && lon > -82)) land = true;
+      } else if (lat >= -55 && lat <= 12 && lon > -80 && lon < -35) {
+        land = true;
+      } else if (lat >= 36 && lat <= 71 && lon >= -10 && lon <= 40) {
+        if (!(lat < 41 && lon < -2)) land = true;
+      } else if (lat >= -35 && lat < 36 && lon >= -17 && lon <= 51) {
+        if (!(lat > 20 && lon > 36)) land = true;
+      } else if (lat >= 5 && lat <= 74 && lon > 40 && lon <= 175) {
+        if (!(lat < 20 && lon > 105 && lon < 130)) land = true;
+      } else if (lat >= -39 && lat <= -11 && lon >= 113 && lon <= 154) {
+        land = true;
+      }
+
+      mask[gy * cols + gx] = land ? 1 : 0;
+    }
+  }
+  return mask;
+}
+
+function resizeCanvas() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width = Math.max(300, Math.floor(rect.width));
+  canvas.height = Math.max(180, Math.floor(rect.height));
+  drawWorld();
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// Выбор инструмента
+document.querySelectorAll('[data-tool]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('activeTool'));
+    btn.classList.add('activeTool');
+    currentTool = btn.dataset.tool;
+  });
 });
 
 document.getElementById('ratioSlider').addEventListener('input', (e) => {
   sendRatio = Number(e.target.value) / 100;
-  document.getElementById('ratioVal').textContent = e.target.value + '%';
+  document.getElementById('ratioLabel').textContent = e.target.value + '%';
 });
 
-document.querySelectorAll('[data-pane]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const p = btn.dataset.pane;
-    if (activePane === p) {
-      activePane = null;
-      drawer.classList.remove('open');
-    } else {
-      document.querySelectorAll('[data-pane]').forEach(b => b.style.borderColor = '#90e0ef');
-      btn.style.borderColor = '#ffbe0b';
-      activePane = p;
-      drawer.classList.add('open');
-      renderDrawer();
+document.getElementById('weapBtn').addEventListener('click', () => socket.emit('upgradeWeapon'));
+
+document.getElementById('tradeToggle').addEventListener('click', () => {
+  toggleDrawer('trade');
+});
+
+document.getElementById('allyToggle').addEventListener('click', () => {
+  toggleDrawer('ally');
+});
+
+function toggleDrawer(name) {
+  if (activePanel === name) {
+    activePanel = null;
+    drawer.classList.remove('open');
+  } else {
+    activePanel = name;
+    drawer.classList.add('open');
+    renderDrawer();
+  }
+}
+
+// Перевод касания на экране в координаты пикселя сетки (gx, gy)
+canvas.addEventListener('pointerdown', (e) => {
+  if (!state) return;
+  const rect = canvas.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const py = e.clientY - rect.top;
+
+  const cellW = canvas.width / state.cols;
+  const cellH = canvas.height / state.rows;
+  const gx = Math.floor(px / cellW);
+  const gy = Math.floor(py / cellH);
+
+  if (gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows) {
+    socket.emit('cellClick', {
+      gx,
+      gy,
+      tool: currentTool,
+      sendRatio
+    });
+    // После спавна автоматически переключаем на инструмент атаки
+    if (currentTool === 'spawn') {
+      currentTool = 'attack';
+      document.querySelectorAll('[data-tool]').forEach(b => {
+        b.classList.toggle('activeTool', b.dataset.tool === 'attack');
+      });
     }
-  });
+  }
 });
 
-socket.on('init', ({ playerId, state }) => {
+socket.on('init', ({ playerId, state: s }) => {
   myId = playerId;
-  serverState = state;
-  updateHud();
-  rebuildCountriesLayer();
-  if (activePane) renderDrawer();
+  state = s;
+  landMask = buildLandMask(state.cols, state.rows);
+  updateTopHud();
+  drawWorld();
+  if (activePanel) renderDrawer();
 });
 
-socket.on('stateUpdate', (state) => {
-  serverState = state;
-  updateHud();
-  rebuildCountriesLayer();
-  if (activePane) renderDrawer();
+socket.on('stateUpdate', (s) => {
+  state = s;
+  if (!landMask) landMask = buildLandMask(state.cols, state.rows);
+  updateTopHud();
+  drawWorld();
+  if (activePanel) renderDrawer();
 });
 
 socket.on('toast', (msg) => {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.style.display = 'block';
-  clearTimeout(window.__toastT);
-  window.__toastT = setTimeout(() => { el.style.display = 'none'; }, 3200);
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
 });
 
-function updateHud() {
-  if (!serverState) return;
-  const me = serverState.players[myId];
+function updateTopHud() {
+  if (!state) return;
+  const me = state.players[myId];
   if (me) {
-    document.getElementById('dot').style.background = me.color;
-    document.getElementById('troops').textContent = Math.floor(me.troops).toLocaleString();
-    document.getElementById('money').textContent = Math.floor(me.money).toLocaleString();
-    document.getElementById('goods').textContent = Math.floor(me.goods);
-    document.getElementById('weapon').textContent = me.weaponLv;
+    document.getElementById('troopsVal').textContent = Math.floor(me.troops).toLocaleString();
+    document.getElementById('moneyVal').textContent = Math.floor(me.money).toLocaleString();
+    document.getElementById('goodsVal').textContent = Math.floor(me.goods);
+    document.getElementById('weaponVal').textContent = me.weaponLv;
 
-    const hasPort = (serverState.structures[myId]?.ports || 0) > 0;
-    document.getElementById('portTag').textContent = hasPort ? '⚓ Порт: Есть' : '⚓ Порт: Нет';
+    const myB = (state.buildings || []).filter(b => b.ownerId === myId);
+    const links = myB.filter(b => b.linkedTo).length;
+    document.getElementById('infraBadge').textContent = `🛤️ Связей: ${links}`;
   }
-  if (serverState.logs && serverState.logs[0]) {
-    document.getElementById('logLine').textContent = serverState.logs[0];
+  if (state.logs && state.logs[0]) {
+    document.getElementById('logBar').textContent = state.logs[0];
   }
 }
 
-function rebuildCountriesLayer() {
-  if (!geoData || !serverState) return;
-  if (countriesLayer) map.removeLayer(countriesLayer);
+function drawWorld() {
+  if (!state || !landMask) return;
+  const { cols, rows, owners } = state;
+  const cw = canvas.width / cols;
+  const ch = canvas.height / rows;
 
-  countriesLayer = L.geoJSON(geoData, {
-    style: (feature) => {
-      const iso = feature.id;
-      const ownerId = serverState.countryOwners?.[iso];
-      const owner = ownerId ? serverState.players[ownerId] : null;
-      return {
-        // Нейтральные страны — светло-кремовые/мятные в мультяшном стиле, занятые — цвет игрока/бота
-        fillColor: owner ? owner.color : '#e9d8a6',
-        fillOpacity: owner ? 0.72 : 0.45,
-        color: '#14213d',
-        weight: 2.2,
-        opacity: 0.95
-      };
-    },
-    onEachFeature: (feature, layer) => {
-      const iso = feature.id;
-      layer.on('click', () => {
-        socket.emit('countryClick', {
-          iso,
-          spawnMode,
-          sendRatio
-        });
-        if (spawnMode) {
-          spawnMode = false;
-          spawnBtn.classList.remove('active');
-        }
-      });
-    }
-  }).addTo(map);
-}
+  // 1. Синий океан
+  ctx.fillStyle = '#0c4a6e';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-// Плавная отрисовка захвата внутри территории и живых счётчиков атакующих vs защитников
-function animateBattles() {
-  battleOverlaysLayer.clearLayers();
+  // 2. Зелёная суша как со спутника + захваченные пиксели игроков/ботов
+  for (let gy = 0; gy < rows; gy++) {
+    for (let gx = 0; gx < cols; gx++) {
+      const i = gy * cols + gx;
+      const isLand = landMask[i] === 1;
+      const ownerId = owners[i];
 
-  if (serverState && geoData && Array.isArray(serverState.battles)) {
-    for (const b of serverState.battles) {
-      const att = serverState.players[b.attackerId];
-      if (!att) continue;
-
-      const feat = geoData.features.find(f => f.id === b.targetIso);
-      if (!feat) continue;
-
-      const prevSmooth = smoothProgress[b.id] ?? b.captureProgress ?? 0;
-      const targetProg = b.captureProgress ?? 0;
-      const nextSmooth = prevSmooth + (targetProg - prevSmooth) * 0.18;
-      smoothProgress[b.id] = nextSmooth;
-
-      const bounds = L.geoJSON(feat).getBounds();
-      const center = bounds.getCenter();
-
-      // Зона захвата растёт прямо внутри страны по мере captureProgress
-      const spanLat = Math.max(0.4, (bounds.getNorth() - bounds.getSouth()) * 0.45);
-      const zoneRadiusMeters = (60000 + (nextSmooth / 100) * 320000) * Math.max(0.6, Math.min(1.5, spanLat / 5));
-
-      L.circle(center, {
-        radius: zoneRadiusMeters,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: att.color,
-        fillOpacity: 0.35 + (nextSmooth / 100) * 0.4,
-        interactive: false
-      }).addTo(battleOverlaysLayer);
-
-      // Счётчик боя: сколько нападает (⚔️) и сколько отражает атаку (🛡️), постепенно уменьшаются
-      const cardHtml = `
-        <div style="
-          background: #14213d;
-          border: 2.5px solid ${att.color};
-          border-radius: 10px;
-          padding: 3px 7px;
-          color: #fff;
-          font-size: 10px;
-          font-weight: 800;
-          white-space: nowrap;
-          text-align: center;
-          box-shadow: 0 3px 0 rgba(0,0,0,0.5);
-          pointer-events: none;
-        ">
-          <div>⚔️ ${Math.floor(b.attackingTroops)} vs 🛡️ ${Math.floor(b.defendingTroops)}</div>
-          <div style="width:100%;height:5px;background:#2b3a55;border-radius:3px;margin-top:2px;overflow:hidden;">
-            <div style="width:${Math.round(nextSmooth)}%;height:100%;background:${att.color};transition:width 0.08s linear;"></div>
-          </div>
-        </div>
-      `;
-
-      L.marker(center, {
-        icon: L.divIcon({ html: cardHtml, className: '', iconSize: [122, 28] }),
-        interactive: false
-      }).addTo(battleOverlaysLayer);
+      if (ownerId && state.players[ownerId]) {
+        ctx.fillStyle = state.players[ownerId].color;
+        ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.ceil(ch));
+      } else if (isLand) {
+        // Естественные оттенки зелёной суши
+        const shade = ((gx * 7 + gy * 13) % 3);
+        ctx.fillStyle = shade === 0 ? '#2f855a' : (shade === 1 ? '#38a169' : '#48bb78');
+        ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.ceil(ch));
+      }
     }
   }
 
-  requestAnimationFrame(animateBattles);
-}
+  // 3. Инфраструктура (линии связей между городами, заводами и портами)
+  const buildingMap = {};
+  for (const b of state.buildings || []) {
+    buildingMap[b.id] = b;
+  }
 
-requestAnimationFrame(animateBattles);
+  ctx.save();
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([4, 3]);
+  for (const b of state.buildings || []) {
+    if (b.linkedTo && buildingMap[b.linkedTo]) {
+      const target = buildingMap[b.linkedTo];
+      ctx.beginPath();
+      ctx.moveTo((b.gx + 0.5) * cw, (b.gy + 0.5) * ch);
+      ctx.lineTo((target.gx + 0.5) * cw, (target.gy + 0.5) * ch);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // 4. Поставленные пользователем города, заводы и порты
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const b of state.buildings || []) {
+    const icon = b.type === 'city' ? '🏙️' : (b.type === 'factory' ? '🏭' : '⚓');
+    const x = (b.gx + 0.5) * cw;
+    const y = (b.gy + 0.5) * ch;
+    ctx.fillText(icon, x, y);
+  }
+
+  // 5. Активные попиксельные атаки на карте
+  for (const atk of state.pixelAttacks || []) {
+    const x = (atk.targetGx + 0.5) * cw;
+    const y = (atk.targetGy + 0.5) * ch;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(6, cw * 1.4), 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(x - 24, y - 18, 48, 13);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.fillText(`⚔️${Math.floor(atk.troops)}`, x, y - 11);
+  }
+}
 
 function renderDrawer() {
-  if (!serverState || !activePane) return;
-  const me = serverState.players[myId];
+  if (!state || !activePanel) return;
+  const me = state.players[myId];
   if (!me) return;
-  const st = serverState.structures[myId] || { cities: 0, ports: 0, factories: 0 };
 
-  if (activePane === 'build') {
-    drawer.innerHTML = `
-      <div class="itemLine">
-        <div><b>🏙️ Город (сейчас ${st.cities})</b><br><span style="color:#a8dadc;">Ускоряет появление войск · Цена: $${1800 + st.cities * 1200}</span></div>
-        <button onclick="sendBuild('city')">Строить</button>
-      </div>
-      <div class="itemLine">
-        <div><b>⚓ Порт (сейчас ${st.ports})</b><br><span style="color:#a8dadc;">Открывает торговлю · Цена: $${2200 + st.ports * 1400}</span></div>
-        <button onclick="sendBuild('port')">Строить</button>
-      </div>
-      <div class="itemLine">
-        <div><b>🏭 Завод (сейчас ${st.factories})</b><br><span style="color:#a8dadc;">Производит товары · Цена: $${1600 + st.factories * 1100}</span></div>
-        <button onclick="sendBuild('factory')">Строить</button>
-      </div>
-      <div class="itemLine">
-        <div><b>🔫 Оружие (ур. ${me.weaponLv})</b><br><span style="color:#a8dadc;">Сильнее в бою · Цена: $${1500 * me.weaponLv}</span></div>
-        <button onclick="sendBuild('weapon')">Улучшить</button>
-      </div>
-    `;
-  } else if (activePane === 'trade') {
-    const others = Object.values(serverState.players).filter(p => p.id !== myId);
-    const okPort = st.ports > 0;
-    let html = `<div style="margin-bottom:6px;color:${okPort ? '#90e0ef' : '#ff595e'};">
-      ${okPort ? '⚓ Порт построен: можно торговать с игроками' : '⚠️ Построй порт (⚓), чтобы торговать!'}
+  if (activePanel === 'trade') {
+    const others = Object.values(state.players).filter(p => p.id !== myId);
+    const myPorts = (state.buildings || []).filter(b => b.ownerId === myId && b.type === 'port').length;
+
+    let html = `<div style="margin-bottom:6px;color:${myPorts > 0 ? '#38bdf8' : '#f87171'};">
+      ${myPorts > 0 ? `⚓ Портов: ${myPorts} — можно торговать с игроками` : '⚠️ Построй Порт (⚓) на берегу для торговли!'}
     </div>`;
 
     if (others.length > 0) {
       html += `
-        <div class="row">
-          <select id="trTarget">${others.map(o => `<option value="${o.id}">${o.name}</option>`).join('')}</select>
-          <input id="trQty" type="number" value="10" min="5" style="width:58px;">
-          <input id="trPrice" type="number" value="450" min="100" style="width:68px;">
-          <button onclick="doCreateTrade()">Сделка</button>
+        <div class="rowLine">
+          <select id="trWho">${others.map(o => `<option value="${o.id}">${o.name}</option>`).join('')}</select>
+          <input id="trGoods" type="number" value="10" min="5" style="width:52px;">
+          <input id="trPrice" type="number" value="350" min="50" style="width:62px;">
+          <button onclick="postTrade()">Продать</button>
         </div>
       `;
     }
 
-    (serverState.tradeOffers || [])
-      .filter(o => o.targetPlayerId === myId)
+    (state.tradeOffers || [])
+      .filter(o => o.targetId === myId)
       .forEach(o => {
-        const sName = serverState.players[o.sellerId]?.name || 'Игрок';
+        const sName = state.players[o.sellerId]?.name || 'Игрок';
         html += `
-          <div class="itemLine">
+          <div class="rowLine">
             <div><b>${sName}</b>: ${o.goods} тв. за <b>$${o.price}</b></div>
-            <button onclick="doAcceptTrade('${o.id}')">Купить</button>
+            <button onclick="takeTrade('${o.id}')">Купить</button>
           </div>
         `;
       });
 
     drawer.innerHTML = html;
-  } else if (activePane === 'diplo') {
-    const others = Object.values(serverState.players).filter(p => p.id !== myId);
-    let html = '';
-
-    (serverState.diplomacyRequests || [])
-      .filter(r => r.toId === myId)
-      .forEach(r => {
-        const fName = serverState.players[r.fromId]?.name || 'Игрок';
-        html += `
-          <div class="itemLine">
-            <div><b>${fName}</b> предлагает: ${r.kind === 'alliance' ? 'альянс' : 'перемирие'}</div>
-            <div>
-              <button onclick="doReplyDip('${r.id}', true)">Да</button>
-              <button onclick="doReplyDip('${r.id}', false)">Нет</button>
-            </div>
-          </div>
-        `;
-      });
-
-    others.forEach(o => {
-      const ally = me.allianceId && me.allianceId === o.allianceId;
-      html += `
-        <div class="itemLine">
-          <div><b>${o.name}</b> ${ally ? '<span style="color:#8ac926;">(Союзник)</span>' : ''}</div>
-          <div>
-            <button onclick="doSendDip('${o.id}', 'alliance')">Альянс</button>
-            <button onclick="doSendDip('${o.id}', 'truce')">Мир</button>
-          </div>
+  } else if (activePanel === 'ally') {
+    const others = Object.values(state.players).filter(p => p.id !== myId);
+    if (others.length === 0) {
+      drawer.innerHTML = '<div>Других игроков пока нет в сети.</div>';
+      return;
+    }
+    drawer.innerHTML = others.map(o => {
+      const same = me.allianceId && me.allianceId === o.allianceId;
+      return `
+        <div class="rowLine">
+          <div><b>${o.name}</b> ${same ? '<span style="color:#4ade80;">(В альянсе)</span>' : ''}</div>
+          <button onclick="makeAlly('${o.id}')">${same ? 'Союзник' : 'В альянс'}</button>
         </div>
       `;
-    });
-
-    drawer.innerHTML = html || '<div>Других игроков пока нет в сети.</div>';
+    }).join('');
   }
 }
 
-window.sendBuild = (kind) => socket.emit('buildAction', { kind });
-window.doCreateTrade = () => {
-  socket.emit('createTrade', {
-    targetPlayerId: document.getElementById('trTarget').value,
-    goodsAmount: Number(document.getElementById('trQty').value),
+window.postTrade = () => {
+  socket.emit('sendTrade', {
+    targetId: document.getElementById('trWho').value,
+    goods: Number(document.getElementById('trGoods').value),
     price: Number(document.getElementById('trPrice').value)
   });
 };
-window.doAcceptTrade = (id) => socket.emit('acceptTrade', id);
-window.doSendDip = (targetPlayerId, kind) => socket.emit('proposeDiplomacy', { targetPlayerId, kind });
-window.doReplyDip = (reqId, accept) => socket.emit('replyDiplomacy', { reqId, accept });
+window.takeTrade = (id) => socket.emit('buyTrade', id);
+window.makeAlly = (targetId) => socket.emit('joinAllianceWith', targetId);
