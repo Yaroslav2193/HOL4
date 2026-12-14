@@ -9,39 +9,22 @@ const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-const COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#eab308', '#a855f7', '#06b6d4', '#f97316', '#ec4899'];
+const COLORS = ['#ff595e', '#1982c4', '#8ac926', '#ffca3a', '#9b5de5', '#00bbf9', '#f15bb5', '#fb8500'];
 
-// Небольшие стартовые территории / точки по миру (без целых стран и городов)
 function createInitialState() {
-  const sectors = {
-    s1:  { id: 's1',  name: 'Сектор Атлантика-Север', lat: 51.5, lng: -1.5,  coastal: true,  ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s2:  { id: 's2',  name: 'Сектор Ла-Манш',          lat: 48.8, lng: 2.3,   coastal: true,  ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s3:  { id: 's3',  name: 'Сектор Рейн-Центр',      lat: 50.9, lng: 7.0,   coastal: false, ownerId: null, troops: 450, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s4:  { id: 's4',  name: 'Сектор Эльба',           lat: 52.5, lng: 13.4,  coastal: false, ownerId: null, troops: 450, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s5:  { id: 's5',  name: 'Сектор Висла',           lat: 52.2, lng: 21.0,  coastal: false, ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s6:  { id: 's6',  name: 'Сектор Балтика-Юг',      lat: 54.4, lng: 18.6,  coastal: true,  ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s7:  { id: 's7',  name: 'Сектор Дунай',           lat: 48.2, lng: 16.3,  coastal: false, ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s8:  { id: 's8',  name: 'Сектор Тибр',             lat: 41.9, lng: 12.5,  coastal: true,  ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s9:  { id: 's9',  name: 'Сектор Пиренеи',         lat: 40.4, lng: -3.7,  coastal: true,  ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s10: { id: 's10', name: 'Сектор Днепр',           lat: 50.4, lng: 30.5,  coastal: false, ownerId: null, troops: 450, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s11: { id: 's11', name: 'Сектор Волга-Запад',     lat: 55.7, lng: 37.6,  coastal: false, ownerId: null, troops: 500, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s12: { id: 's12', name: 'Сектор Нева',            lat: 59.9, lng: 30.3,  coastal: true,  ownerId: null, troops: 450, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s13: { id: 's13', name: 'Сектор Босфор',          lat: 41.0, lng: 29.0,  coastal: true,  ownerId: null, troops: 450, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s14: { id: 's14', name: 'Сектор Нил-Дельта',      lat: 30.0, lng: 31.2,  coastal: true,  ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s15: { id: 's15', name: 'Сектор Гудзон',          lat: 40.7, lng: -74.0, coastal: true,  ownerId: null, troops: 450, city: 0, port: 0, factory: 0, radiusKm: 180 },
-    s16: { id: 's16', name: 'Сектор Гуанабара',       lat: -22.9,lng: -43.2, coastal: true,  ownerId: null, troops: 400, city: 0, port: 0, factory: 0, radiusKm: 180 }
-  };
-
   return {
-    players: {}, // id -> { id, name, color, isBot, troops, money, goods, weaponLv, allianceId, treatyWith: [] }
-    sectors,
-    // Захват идёт прямо на карте: от стартовой точки к цели, медленно или быстро в зависимости от сил
-    campaigns: [],
-    // Торговые предложения между игроками при наличии порта
+    players: {}, // id -> { id, name, color, isBot, troops, money, goods, weaponLv, allianceId, treatyWith }
+    // Владельцы стран по ISO-кодам (если null — нейтральная территория)
+    countryOwners: {},
+    // Гарнизоны / обороняющиеся войска в каждой стране
+    countryGarrisons: {},
+    // Строения игрока (суммарные или привязанные к его территориям)
+    structures: {}, // playerId -> { cities, ports, factories, coastal }
+    // Активные захваты территорий: прогресс (0..100%) идёт прямо по территории, войска тают в бою
+    battles: [], // { id, targetIso, attackerId, defenderId, attackingTroops, defendingTroops, captureProgress, weaponLv }
     tradeOffers: [],
-    // Переговоры / запросы в альянс
     diplomacyRequests: [],
-    logs: ['Нажми в любую точку на карте, чтобы появиться на маленькой территории с 1 000 войск!']
+    logs: ['Нажми на любую страну на карте, чтобы появиться там с 1 000 войск!']
   };
 }
 
@@ -52,23 +35,18 @@ function logMsg(text) {
   if (state.logs.length > 25) state.logs.length = 25;
 }
 
-function haversineKm(lat1, lng1, lat2, lng2) {
-  const R = 6371;
-  const toRad = d => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+function getPlayerCountries(playerId) {
+  return Object.entries(state.countryOwners)
+    .filter(([, ownerId]) => ownerId === playerId)
+    .map(([iso]) => iso);
 }
 
 function hasPort(playerId) {
-  return Object.values(state.sectors).some(s => s.ownerId === playerId && s.port > 0);
+  return (state.structures[playerId]?.ports || 0) > 0;
 }
 
-function hasCoastalTerritory(playerId) {
-  return Object.values(state.sectors).some(s => s.ownerId === playerId && s.coastal);
+function hasSeaAccess(playerId) {
+  return Boolean(state.structures[playerId]?.coastal) || hasPort(playerId);
 }
 
 function areAlliedOrTruced(p1Id, p2Id) {
@@ -81,264 +59,196 @@ function areAlliedOrTruced(p1Id, p2Id) {
   return false;
 }
 
-function findNearestSector(lat, lng) {
-  let best = null;
-  let bestDist = Infinity;
-  for (const s of Object.values(state.sectors)) {
-    const d = haversineKm(lat, lng, s.lat, s.lng);
-    if (d < bestDist) {
-      bestDist = d;
-      best = s;
-    }
-  }
-  return best;
-}
-
-function spawnAtPoint(playerId, lat, lng) {
+function spawnPlayerCountry(playerId, iso) {
   const p = state.players[playerId];
-  if (!p) return;
+  if (!p || !iso) return;
 
-  // Если игрок уже спавнился — переносим маленькую стартовую территорию в выбранную точку
-  let owned = Object.values(state.sectors).filter(s => s.ownerId === playerId);
-  if (owned.length === 0) {
-    const nearest = findNearestSector(lat, lng) || Object.values(state.sectors)[0];
-    nearest.ownerId = playerId;
-    nearest.lat = lat;
-    nearest.lng = lng;
-    nearest.radiusKm = 160;
-    nearest.troops = 1000;
+  // Если уже есть страна — переносим базу в выбранную страну
+  const currentOwned = getPlayerCountries(playerId);
+  if (currentOwned.length === 0) {
+    state.countryOwners[iso] = playerId;
+    state.countryGarrisons[iso] = 650;
+    state.structures[playerId] = { cities: 0, ports: 0, factories: 0, coastal: true };
     p.troops = 1000;
-    p.money = 1500;
-    p.goods = 40;
+    p.money = 800; // Стартовый капитал умеренный, чтобы не скупать всё сразу
+    p.goods = 25;
     p.weaponLv = 1;
-    logMsg(`${p.name} появился на маленькой территории «${nearest.name}» (1 000 войск).`);
+    logMsg(`${p.name} появился в стране ${iso} (1 000 войск, $800).`);
   } else {
-    const base = owned[0];
-    base.lat = lat;
-    base.lng = lng;
-    base.radiusKm = 160;
-    logMsg(`${p.name} перенёс базовый сектор в новую точку.`);
+    const oldIso = currentOwned[0];
+    delete state.countryOwners[oldIso];
+    delete state.countryGarrisons[oldIso];
+    state.countryOwners[iso] = playerId;
+    state.countryGarrisons[iso] = 650;
+    logMsg(`${p.name} перенёс стартовую территорию в ${iso}.`);
   }
 }
 
-// Инициализируем пару разноцветных ботов на старте, чтобы мир сразу жил
-function seedInitialBots() {
-  const botCoords = [
-    { name: 'Бот Север', lat: 52.3, lng: 13.5, color: '#ef4444' },
-    { name: 'Бот Юг',    lat: 41.9, lng: 12.5, color: '#22c55e' }
+// Пара разноцветных ботов на старте
+function seedBots() {
+  const bots = [
+    { id: 'bot_1', name: 'Бот Красный', color: '#ff595e', iso: 'DEU' },
+    { id: 'bot_2', name: 'Бот Зелёный', color: '#8ac926', iso: 'ITA' }
   ];
-  botCoords.forEach((b, idx) => {
-    const id = 'bot_seed_' + (idx + 1);
-    state.players[id] = {
-      id,
-      name: b.name,
-      color: b.color,
-      isBot: true,
-      troops: 1000,
-      money: 1500,
-      goods: 50,
-      weaponLv: 1,
-      allianceId: null,
-      treatyWith: []
+  bots.forEach(b => {
+    state.players[b.id] = {
+      id: b.id, name: b.name, color: b.color, isBot: true,
+      troops: 1000, money: 800, goods: 25, weaponLv: 1, allianceId: null, treatyWith: []
     };
-    spawnAtPoint(id, b.lat, b.lng);
+    spawnPlayerCountry(b.id, b.iso);
   });
 }
+seedBots();
 
-seedInitialBots();
-
-// Запуск затяжного наступления к заданным координатам на карте
-function startCampaign(attackerId, targetLat, targetLng, forceAmount) {
+function startTerritoryAttack(attackerId, targetIso, sendRatio = 0.45) {
   const att = state.players[attackerId];
-  if (!att) return { ok: false, msg: 'Игрок не найден' };
+  if (!att || !targetIso) return { ok: false, msg: 'Выберите страну для атаки' };
 
-  const mySectors = Object.values(state.sectors).filter(s => s.ownerId === attackerId);
-  if (mySectors.length === 0) {
-    return { ok: false, msg: 'Сначала нажми на карту, чтобы появиться на территории!' };
+  const owned = getPlayerCountries(attackerId);
+  if (owned.length === 0) {
+    return { ok: false, msg: 'Сначала нажми на страну, чтобы появиться!' };
   }
 
-  const send = Math.max(100, Math.min(att.troops, Number(forceAmount) || Math.floor(att.troops * 0.4)));
-  if (att.troops < send || send < 100) {
-    return { ok: false, msg: 'Недостаточно войск для наступления (нужно от 100)!' };
+  const currentOwner = state.countryOwners[targetIso] || null;
+  if (currentOwner === attackerId) {
+    return { ok: false, msg: 'Эта территория уже под твоим контролем!' };
+  }
+  if (currentOwner && areAlliedOrTruced(attackerId, currentOwner)) {
+    return { ok: false, msg: 'Нельзя атаковать союзника или страну с перемирием!' };
   }
 
-  // Находим ближайший наш сектор как точку старта атаки
-  let startSec = mySectors[0];
-  let minD = Infinity;
-  for (const s of mySectors) {
-    const d = haversineKm(s.lat, s.lng, targetLat, targetLng);
-    if (d < minD) {
-      minD = d;
-      startSec = s;
-    }
+  const ratio = Math.max(0.15, Math.min(0.85, Number(sendRatio) || 0.45));
+  const sent = Math.floor(att.troops * ratio);
+  if (sent < 80) {
+    return { ok: false, msg: 'Недостаточно войск для наступления (нужно от 80)!' };
   }
 
-  // Если цель далеко по воде — проверяем выход к морю у игрока
-  const isSeaCrossing = minD > 950;
-  if (isSeaCrossing && !hasCoastalTerritory(attackerId)) {
-    return { ok: false, msg: 'Слишком далеко через море! Сначала займи прибрежную территорию.' };
+  att.troops -= sent;
+
+  // Если уже идёт сражение за эту страну тем же атакующим — подбрасываем подкрепление
+  const existing = state.battles.find(b => b.attackerId === attackerId && b.targetIso === targetIso);
+  if (existing) {
+    existing.attackingTroops += sent;
+    existing.weaponLv = att.weaponLv;
+    return { ok: true };
   }
 
-  // Проверяем, нет ли в точке цели союзника или страны с перемирием
-  const targetSec = findNearestSector(targetLat, targetLng);
-  if (targetSec && targetSec.ownerId && targetSec.ownerId !== attackerId) {
-    if (areAlliedOrTruced(attackerId, targetSec.ownerId)) {
-      return { ok: false, msg: 'Нельзя атаковать союзника или сторону переговоров!' };
-    }
+  // Начальный гарнизон защищающейся территории
+  const baseDef = currentOwner
+    ? Math.max(250, Math.min(state.players[currentOwner]?.troops * 0.35 || 500, state.countryGarrisons[targetIso] || 500))
+    : (state.countryGarrisons[targetIso] || 450);
+
+  if (currentOwner && state.players[currentOwner]) {
+    state.players[currentOwner].troops = Math.max(0, state.players[currentOwner].troops - Math.floor(baseDef * 0.25));
   }
 
-  att.troops -= send;
-
-  state.campaigns.push({
-    id: 'cmp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+  state.battles.push({
+    id: 'bat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    targetIso,
     attackerId,
-    startLat: startSec.lat,
-    startLng: startSec.lng,
-    curLat: startSec.lat,
-    curLng: startSec.lng,
-    targetLat,
-    targetLng,
-    troops: send,
-    weaponLv: att.weaponLv,
-    isSeaCrossing,
-    status: 'MARCHING' // 'MARCHING' -> 'FIGHTING'
+    defenderId: currentOwner,
+    attackingTroops: sent,
+    defendingTroops: Math.floor(baseDef),
+    captureProgress: 0, // Постепенный захват территории 0..100%
+    weaponLv: att.weaponLv
   });
 
   return { ok: true };
 }
 
-// Тик каждые 400 мс: рост войск от городов и территорий, торговля, затяжные бои и продвижение по карте
+// Сбалансированный тик раз в 1 секунду (деньги и войска растут умеренно)
+let secTick = 0;
 setInterval(() => {
-  const territoryCountByOwner = {};
-  const citySumByOwner = {};
-  const factorySumByOwner = {};
+  secTick += 1;
 
-  for (const s of Object.values(state.sectors)) {
-    if (s.ownerId) {
-      territoryCountByOwner[s.ownerId] = (territoryCountByOwner[s.ownerId] || 0) + 1;
-      citySumByOwner[s.ownerId] = (citySumByOwner[s.ownerId] || 0) + (s.city || 0);
-      factorySumByOwner[s.ownerId] = (factorySumByOwner[s.ownerId] || 0) + (s.factory || 0);
-    }
-  }
-
-  // 1. Пополнение войск (зависит от захваченных территорий и построенных городов) и производство товаров на заводах
+  // 1. Постепенный рост войск от территорий и городов + умеренный доход денег
   for (const p of Object.values(state.players)) {
-    const lands = territoryCountByOwner[p.id] || 0;
-    const cities = citySumByOwner[p.id] || 0;
-    const factories = factorySumByOwner[p.id] || 0;
+    const lands = getPlayerCountries(p.id).length;
+    const st = state.structures[p.id] || { cities: 0, ports: 0, factories: 0 };
 
     if (lands > 0) {
-      // Чем больше захваченных территорий и городов — тем быстрее появляются войска
-      const troopGain = Math.round(12 + lands * 8 + cities * 18);
+      // Рост войск зависит от захваченных территорий и городов
+      const troopGain = Math.round(14 + lands * 6 + st.cities * 16);
       p.troops += troopGain;
-      p.money += Math.round(15 + lands * 10 + cities * 12);
+
+      // Деньги копятся плавно, а не лавиной
+      const moneyGain = Math.round(18 + lands * 8 + st.cities * 10 + st.ports * 14);
+      p.money += moneyGain;
     }
-    if (factories > 0) {
-      p.goods += factories * 2;
+
+    if (st.factories > 0 && secTick % 2 === 0) {
+      p.goods += st.factories * 2;
     }
   }
 
-  // 2. Продвижение кампаний прямо по карте и затяжные сражения с учётом войск и оружия
-  for (let i = state.campaigns.length - 1; i >= 0; i--) {
-    const cmp = state.campaigns[i];
-    const att = state.players[cmp.attackerId];
-    if (!att || cmp.troops <= 0) {
-      state.campaigns.splice(i, 1);
+  // 2. Постепенный захват территории и живой бой (войска атакующих и защитников тают!)
+  for (let i = state.battles.length - 1; i >= 0; i--) {
+    const b = state.battles[i];
+    const att = state.players[b.attackerId];
+    if (!att) {
+      state.battles.splice(i, 1);
       continue;
     }
 
-    const distToTarget = haversineKm(cmp.curLat, cmp.curLng, cmp.targetLat, cmp.targetLng);
+    const defWeaponLv = b.defenderId && state.players[b.defenderId] ? state.players[b.defenderId].weaponLv : 1;
+    const attPower = b.attackingTroops * (1 + (b.weaponLv - 1) * 0.22);
+    const defPower = Math.max(1, b.defendingTroops) * (1 + (defWeaponLv - 1) * 0.22);
 
-    // Скорость продвижения на карте зависит от численности войск (больше войск — быстрее марш)
-    const troopSpeedFactor = Math.min(2.6, Math.max(0.55, cmp.troops / 700));
-    const stepKm = (cmp.isSeaCrossing ? 28 : 42) * troopSpeedFactor;
+    // Взаимные потери бойцов каждый тик (оба отряда реально уменьшаются)
+    const defCasualties = Math.max(12, Math.floor(attPower * 0.08));
+    const attCasualties = Math.max(14, Math.floor(defPower * 0.095));
 
-    if (distToTarget > stepKm) {
-      // Медленное или быстрое продвижение координат по карте к цели
-      const ratio = stepKm / distToTarget;
-      cmp.curLat += (cmp.targetLat - cmp.startLat) * 0.08 * troopSpeedFactor;
-      // Точное направление к цели
-      const dLat = cmp.targetLat - cmp.curLat;
-      const dLng = cmp.targetLng - cmp.curLng;
-      const len = Math.hypot(dLat, dLng) || 1;
-      const degStep = (stepKm / 111);
-      cmp.curLat += (dLat / len) * degStep;
-      cmp.curLng += (dLng / len) * degStep;
-      cmp.status = 'MARCHING';
+    b.defendingTroops = Math.max(0, b.defendingTroops - defCasualties);
+    b.attackingTroops = Math.max(0, b.attackingTroops - attCasualties);
+
+    // Продвижение захвата территории зависит от перевеса сил и оружия
+    if (attPower > defPower && b.attackingTroops > 0) {
+      const ratio = attPower / defPower;
+      const advance = Math.min(9, Math.max(1.5, (ratio - 0.85) * 3.5));
+      b.captureProgress = Math.min(100, b.captureProgress + advance);
     } else {
-      // Дошли до точки цели — начинается затяжное сражение!
-      cmp.curLat = cmp.targetLat;
-      cmp.curLng = cmp.targetLng;
-      cmp.status = 'FIGHTING';
+      // Если нападающих меньше или слабее оружие — наступление захлёбывается и откатывается
+      b.captureProgress = Math.max(0, b.captureProgress - 4);
+    }
 
-      const targetSec = findNearestSector(cmp.targetLat, cmp.targetLng);
-      const defender = targetSec && targetSec.ownerId && targetSec.ownerId !== cmp.attackerId
-        ? state.players[targetSec.ownerId]
-        : null;
-
-      const attFirepower = cmp.troops * (1 + (cmp.weaponLv - 1) * 0.28);
-      const defTroops = defender ? Math.max(80, Math.min(defender.troops * 0.35, targetSec.troops + 150)) : (targetSec ? targetSec.garrison : 120);
-      const defWeaponLv = defender ? defender.weaponLv : 1;
-      const defFirepower = defTroops * (1 + (defWeaponLv - 1) * 0.28);
-
-      // Затяжной бой: урон наносится порциями каждый тик
-      const attDmg = Math.max(15, Math.floor(attFirepower * 0.09));
-      const defDmg = Math.max(15, Math.floor(defFirepower * 0.11));
-
-      if (targetSec && targetSec.ownerId !== cmp.attackerId) {
-        targetSec.garrison = Math.max(0, targetSec.garrison - attDmg);
-        if (defender) {
-          defender.troops = Math.max(0, defender.troops - Math.floor(attDmg * 0.4));
-        }
+    // Поражение атакующего: бойцы закончились или силы полностью разбиты при нулевом прогрессе
+    if (b.attackingTroops <= 0 || (b.captureProgress <= 0 && b.attackingTroops < b.defendingTroops * 0.4)) {
+      if (!att.isBot) {
+        logMsg(`💀 ${att.name} проиграл бой за ${b.targetIso}: войск не хватило против обороны.`);
       }
-      cmp.troops -= defDmg;
+      state.battles.splice(i, 1);
+      continue;
+    }
 
-      // Проверяем исход боя
-      const currentDefStrength = targetSec && targetSec.ownerId !== cmp.attackerId
-        ? targetSec.garrison * (1 + (defWeaponLv - 1) * 0.25)
-        : 0;
+    // Успешный захват территории при достижении 100%
+    if (b.captureProgress >= 100) {
+      state.countryOwners[b.targetIso] = b.attackerId;
+      state.countryGarrisons[b.targetIso] = Math.max(120, Math.floor(b.attackingTroops * 0.45));
+      att.troops += Math.floor(b.attackingTroops * 0.55);
 
-      if (cmp.troops <= 0) {
-        // Атакующий проиграл сражение (меньше войск или слабее оружие)
-        if (!att.isBot) {
-          logMsg(`💀 ${att.name} проиграл сражение (оружие ур.${cmp.weaponLv})!`);
-        }
-        state.campaigns.splice(i, 1);
-      } else if (currentDefStrength <= 10) {
-        // Захват завершён: расширяем территорию и присоединяем сектор
-        if (targetSec) {
-          targetSec.ownerId = cmp.attackerId;
-          targetSec.garrison = Math.floor(cmp.troops * 0.4);
-          targetSec.radiusKm = Math.min(420, (targetSec.radiusKm || 180) + 60);
-        }
-        att.troops += Math.floor(cmp.troops * 0.6);
-        if (!att.isBot) {
-          logMsg(`🚩 ${att.name} захватил территорию (осталось сил: ${Math.floor(cmp.troops)})!`);
-        }
-        state.campaigns.splice(i, 1);
+      if (!att.isBot) {
+        logMsg(`🚩 ${att.name} захватил территорию ${b.targetIso}! Осталось бойцов: ${Math.floor(b.attackingTroops)}.`);
       }
+      state.battles.splice(i, 1);
     }
   }
 
-  // 3. Простой ИИ ботов (строят города/порты/заводы и начинают наступления)
-  const bots = Object.values(state.players).filter(p => p.isBot);
-  for (const bot of bots) {
-    const botSecs = Object.values(state.sectors).filter(s => s.ownerId === bot.id);
-    if (botSecs.length > 0 && bot.money >= 900 && Math.random() < 0.15) {
-      const sec = botSecs[0];
-      bot.money -= 900;
-      sec.city += 1;
-    }
-    if (bot.troops >= 900 && state.campaigns.filter(c => c.attackerId === bot.id).length < 2 && Math.random() < 0.12) {
-      const base = botSecs[0];
-      if (base) {
-        startCampaign(bot.id, base.lat + (Math.random() - 0.5) * 14, base.lng + (Math.random() - 0.5) * 18, 450);
+  // 3. Нечастые действия ботов
+  if (secTick % 4 === 0) {
+    const bots = Object.values(state.players).filter(p => p.isBot);
+    const isoPool = ['FRA', 'ESP', 'POL', 'SWE', 'NOR', 'UKR', 'TUR', 'EGY', 'BRA', 'ARG'];
+    for (const bot of bots) {
+      if (bot.troops >= 950 && state.battles.filter(b => b.attackerId === bot.id).length < 1 && Math.random() < 0.35) {
+        const targetIso = isoPool[Math.floor(Math.random() * isoPool.length)];
+        if (state.countryOwners[targetIso] !== bot.id) {
+          startTerritoryAttack(bot.id, targetIso, 0.4);
+        }
       }
     }
   }
 
   io.emit('stateUpdate', state);
-}, 400);
+}, 1000);
 
 io.on('connection', (socket) => {
   const idx = Object.values(state.players).filter(p => !p.isBot).length;
@@ -350,8 +260,8 @@ io.on('connection', (socket) => {
     color,
     isBot: false,
     troops: 1000,
-    money: 1500,
-    goods: 40,
+    money: 800,
+    goods: 25,
     weaponLv: 1,
     allianceId: null,
     treatyWith: []
@@ -360,77 +270,74 @@ io.on('connection', (socket) => {
   socket.emit('init', { playerId: socket.id, state });
   io.emit('stateUpdate', state);
 
-  // Клик в любую точку на карте: спавн на маленькой территории (1000 войск) либо начало наступления
-  socket.on('mapClick', ({ lat, lng, mode, sendRatio }) => {
+  // Клик по стране: спавн в фазе выбора или начало/подкрепление захвата
+  socket.on('countryClick', ({ iso, spawnMode, sendRatio }) => {
     const p = state.players[socket.id];
-    if (!p) return;
+    if (!p || !iso) return;
 
-    const mySecs = Object.values(state.sectors).filter(s => s.ownerId === socket.id);
-    if (mySecs.length === 0 || mode === 'spawn') {
-      spawnAtPoint(socket.id, lat, lng);
+    const myLands = getPlayerCountries(socket.id);
+    if (myLands.length === 0 || spawnMode) {
+      spawnPlayerCountry(socket.id, iso);
       io.emit('stateUpdate', state);
       return;
     }
 
-    const ratio = Math.max(0.15, Math.min(0.9, Number(sendRatio) || 0.45));
-    const amount = Math.floor(p.troops * ratio);
-    const res = startCampaign(socket.id, lat, lng, amount);
+    const res = startTerritoryAttack(socket.id, iso, sendRatio);
     if (!res.ok) socket.emit('toast', res.msg);
     io.emit('stateUpdate', state);
   });
 
-  // Строительство: город (ускоряет появление войск), порт (открывает торговлю), завод (производит товары), улучшение оружия
+  // Строительство с реалистичными ценами (не скупается за пару секунд)
   socket.on('buildAction', ({ kind }) => {
     const p = state.players[socket.id];
     if (!p) return;
-    const mySecs = Object.values(state.sectors).filter(s => s.ownerId === socket.id);
-    if (mySecs.length === 0) return socket.emit('toast', 'Сначала появись на карте!');
+    const lands = getPlayerCountries(socket.id);
+    if (lands.length === 0) return socket.emit('toast', 'Сначала выбери страну на карте!');
 
-    const baseSec = mySecs[0];
+    state.structures[socket.id] = state.structures[socket.id] || { cities: 0, ports: 0, factories: 0, coastal: true };
+    const st = state.structures[socket.id];
 
     if (kind === 'city') {
-      const cost = 700 + baseSec.city * 400;
-      if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для строительства города.`);
+      const cost = 1800 + st.cities * 1200;
+      if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для города (сейчас $${Math.floor(p.money)}).`);
       p.money -= cost;
-      baseSec.city += 1;
-      logMsg(`🏙️ ${p.name} построил город (ур. ${baseSec.city}) — прирост войск ускорен!`);
+      st.cities += 1;
+      logMsg(`🏙️ ${p.name} построил город (ур. ${st.cities}) — прирост войск стал быстрее.`);
     } else if (kind === 'port') {
-      const cost = 800 + baseSec.port * 450;
-      if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для строительства порта.`);
+      const cost = 2200 + st.ports * 1400;
+      if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для порта (сейчас $${Math.floor(p.money)}).`);
       p.money -= cost;
-      baseSec.port += 1;
-      baseSec.coastal = true;
-      logMsg(`⚓ ${p.name} построил порт (ур. ${baseSec.port}) — доступна торговля с игроками!`);
+      st.ports += 1;
+      st.coastal = true;
+      logMsg(`⚓ ${p.name} построил порт (ур. ${st.ports}) — доступна торговля с игроками!`);
     } else if (kind === 'factory') {
-      const cost = 650 + baseSec.factory * 350;
-      if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для завода.`);
+      const cost = 1600 + st.factories * 1100;
+      if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для завода (сейчас $${Math.floor(p.money)}).`);
       p.money -= cost;
-      baseSec.factory += 1;
-      logMsg(`🏭 ${p.name} построил завод (ур. ${baseSec.factory}) — идёт производство товаров.`);
+      st.factories += 1;
+      logMsg(`🏭 ${p.name} построил завод (ур. ${st.factories}).`);
     } else if (kind === 'weapon') {
-      const cost = 600 * p.weaponLv;
+      const cost = 1500 * p.weaponLv;
       if (p.money < cost) return socket.emit('toast', `Нужно $${cost} для улучшения оружия до ур. ${p.weaponLv + 1}.`);
       p.money -= cost;
       p.weaponLv += 1;
-      logMsg(`🔫 ${p.name} улучшил вооружение до уровня ${p.weaponLv}!`);
+      logMsg(`🔫 ${p.name} улучшил оружие до уровня ${p.weaponLv}!`);
     }
 
     io.emit('stateUpdate', state);
   });
 
-  // Торговля с другими игроками (требуется наличие порта)
+  // Торговля через порт между игроками
   socket.on('createTrade', ({ targetPlayerId, goodsAmount, price }) => {
     const seller = state.players[socket.id];
     const buyer = state.players[targetPlayerId];
     if (!seller || !buyer || seller.id === buyer.id) return;
-
     if (!hasPort(seller.id) || !hasPort(buyer.id)) {
       return socket.emit('toast', 'Для торговли порт должен быть у обоих игроков!');
     }
-
     const qty = Math.max(5, Math.min(seller.goods, Number(goodsAmount) || 10));
-    const askPrice = Math.max(50, Number(price) || 300);
-    if (seller.goods < qty) return socket.emit('toast', 'Недостаточно товаров на складе.');
+    const askPrice = Math.max(100, Number(price) || 400);
+    if (seller.goods < qty) return socket.emit('toast', 'Недостаточно товаров.');
 
     state.tradeOffers.push({
       id: 'tr_' + Date.now(),
@@ -439,7 +346,7 @@ io.on('connection', (socket) => {
       goods: qty,
       price: askPrice
     });
-    logMsg(`⚓ ${seller.name} выставил торговое предложение (${qty} тв. за $${askPrice}) для ${buyer.name}.`);
+    logMsg(`⚓ ${seller.name} предложил сделку: ${qty} тв. за $${askPrice}.`);
     io.emit('stateUpdate', state);
   });
 
@@ -451,31 +358,29 @@ io.on('connection', (socket) => {
     const seller = state.players[offer.sellerId];
     if (!buyer || !seller || buyer.id !== offer.targetPlayerId) return;
     if (buyer.money < offer.price || seller.goods < offer.goods) {
-      return socket.emit('toast', 'Недостаточно средств или товаров для сделки.');
+      return socket.emit('toast', 'Не хватает денег или товаров для сделки.');
     }
-
     buyer.money -= offer.price;
     buyer.goods += offer.goods;
     seller.goods -= offer.goods;
     seller.money += offer.price;
     state.tradeOffers.splice(idx, 1);
-    logMsg(`🤝 Морская сделка: ${buyer.name} купил ${offer.goods} тв. у ${seller.name} за $${offer.price}.`);
+    logMsg(`🤝 ${buyer.name} купил ${offer.goods} тв. у ${seller.name} за $${offer.price}.`);
     io.emit('stateUpdate', state);
   });
 
-  // Переговоры и вступление в альянсы
+  // Переговоры и альянсы
   socket.on('proposeDiplomacy', ({ targetPlayerId, kind }) => {
     const sender = state.players[socket.id];
     const target = state.players[targetPlayerId];
     if (!sender || !target || sender.id === target.id) return;
-
     state.diplomacyRequests.push({
       id: 'dip_' + Date.now(),
       fromId: sender.id,
       toId: target.id,
-      kind // 'alliance' или 'truce'
+      kind
     });
-    logMsg(`📜 ${sender.name} отправил предложение (${kind === 'alliance' ? 'вступить в альянс' : 'перемирие'}) игроку ${target.name}.`);
+    logMsg(`📜 ${sender.name} предложил (${kind === 'alliance' ? 'альянс' : 'перемирие'}) игроку ${target.name}.`);
     io.emit('stateUpdate', state);
   });
 
@@ -492,26 +397,27 @@ io.on('connection', (socket) => {
         const alId = pFrom.allianceId || pTo.allianceId || ('ally_' + Date.now());
         pFrom.allianceId = alId;
         pTo.allianceId = alId;
-        logMsg(`🏳️ ${pFrom.name} и ${pTo.name} заключили альянс!`);
+        logMsg(`🏳️ ${pFrom.name} и ${pTo.name} объединились в альянс!`);
       } else {
         pFrom.treatyWith = pFrom.treatyWith || [];
         pTo.treatyWith = pTo.treatyWith || [];
         if (!pFrom.treatyWith.includes(pTo.id)) pFrom.treatyWith.push(pTo.id);
         if (!pTo.treatyWith.includes(pFrom.id)) pTo.treatyWith.push(pFrom.id);
-        logMsg(`🕊️ ${pFrom.name} и ${pTo.name} договорились о перемирии.`);
+        logMsg(`🕊️ ${pFrom.name} и ${pTo.name} заключили перемирие.`);
       }
     }
     io.emit('stateUpdate', state);
   });
 
   socket.on('disconnect', () => {
-    Object.values(state.sectors).forEach(s => {
-      if (s.ownerId === socket.id) s.ownerId = null;
+    Object.keys(state.countryOwners).forEach(iso => {
+      if (state.countryOwners[iso] === socket.id) delete state.countryOwners[iso];
     });
     delete state.players[socket.id];
+    delete state.structures[socket.id];
     io.emit('stateUpdate', state);
   });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`RoWorld Frontline War server on ${PORT}`));
+server.listen(PORT, () => console.log(`Cartoon Frontline World server on ${PORT}`));
