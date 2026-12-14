@@ -1,7 +1,7 @@
 {
-  "name": "roworld-frontline-war",
-  "version": "5.0.0",
-  "description": "Small-territory start, live map advance, ports trade, alliances, and weapon-based battles",
+  "name": "pixel-roworld-infra",
+  "version": "6.0.0",
+  "description": "Pixel-by-pixel territory expansion on green-land/blue-ocean map with custom buildings and infrastructure",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
