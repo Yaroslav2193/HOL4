@@ -2,301 +2,283 @@ const socket = io();
 
 let myId = null;
 let state = null;
-let currentTool = 'attack';
-let sendRatio = 0.45;
-let activePanel = null;
+let tool = 'attack';
+let ratio = 0.45;
+let panel = null;
+let maskSent = false;
 
-const canvas = document.getElementById('worldCanvas');
+const canvas = document.getElementById('mapCanvas');
 const ctx = canvas.getContext('2d');
-const drawer = document.getElementById('drawer');
+const panelEl = document.getElementById('panel');
 
-// Предвычисляем маску суши (зелёная как со спутника) и океана (синий)
-let landMask = null;
+// Строим точную маску суши/океана по реальной карте мира (GeoJSON)
+function buildRealWorldMask(cols, rows, callback) {
+  fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
+    .then(r => r.json())
+    .then(geo => {
+      const off = document.createElement('canvas');
+      off.width = cols;
+      off.height = rows;
+      const octx = off.getContext('2d');
+      octx.fillStyle = '#000000';
+      octx.fillRect(0, 0, cols, rows);
 
-function buildLandMask(cols, rows) {
-  const mask = new Uint8Array(cols * rows);
-  for (let gy = 0; gy < rows; gy++) {
-    const lat = 80 - (gy / rows) * 160;
-    for (let gx = 0; gx < cols; gx++) {
-      const lon = (gx / cols) * 360 - 180;
-      let land = false;
+      octx.fillStyle = '#ffffff';
+      const drawRing = (ring) => {
+        if (!Array.isArray(ring) || ring.length === 0) return;
+        octx.beginPath();
+        ring.forEach(([lon, lat], idx) => {
+          const x = ((lon + 180) / 360) * cols;
+          const y = ((90 - lat) / 180) * rows;
+          if (idx === 0) octx.moveTo(x, y);
+          else octx.lineTo(x, y);
+        });
+        octx.closePath();
+        octx.fill();
+      };
 
-      if (lat > 15 && lat < 70 && lon > -165 && lon < -55) {
-        if (!(lat < 25 && lon > -82)) land = true;
-      } else if (lat >= -55 && lat <= 12 && lon > -80 && lon < -35) {
-        land = true;
-      } else if (lat >= 36 && lat <= 71 && lon >= -10 && lon <= 40) {
-        if (!(lat < 41 && lon < -2)) land = true;
-      } else if (lat >= -35 && lat < 36 && lon >= -17 && lon <= 51) {
-        if (!(lat > 20 && lon > 36)) land = true;
-      } else if (lat >= 5 && lat <= 74 && lon > 40 && lon <= 175) {
-        if (!(lat < 20 && lon > 105 && lon < 130)) land = true;
-      } else if (lat >= -39 && lat <= -11 && lon >= 113 && lon <= 154) {
-        land = true;
+      for (const feat of geo.features || []) {
+        const g = feat.geometry;
+        if (!g) continue;
+        if (g.type === 'Polygon') {
+          (g.coordinates || []).forEach(drawRing);
+        } else if (g.type === 'MultiPolygon') {
+          (g.coordinates || []).forEach(poly => (poly || []).forEach(drawRing));
+        }
       }
 
-      mask[gy * cols + gx] = land ? 1 : 0;
-    }
-  }
-  return mask;
+      const img = octx.getImageData(0, 0, cols, rows).data;
+      const arr = new Array(cols * rows).fill(0);
+      for (let i = 0; i < cols * rows; i++) {
+        arr[i] = img[i * 4] > 128 ? 1 : 0;
+      }
+      callback(arr);
+    })
+    .catch(() => {});
 }
 
-function resizeCanvas() {
+function resize() {
   const rect = canvas.parentElement.getBoundingClientRect();
-  canvas.width = Math.max(300, Math.floor(rect.width));
-  canvas.height = Math.max(180, Math.floor(rect.height));
-  drawWorld();
+  canvas.width = Math.max(320, Math.floor(rect.width));
+  canvas.height = Math.max(200, Math.floor(rect.height));
+  render();
 }
-window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
+window.addEventListener('resize', resize);
+resize();
 
-// Выбор инструмента
 document.querySelectorAll('[data-tool]').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('activeTool'));
-    btn.classList.add('activeTool');
-    currentTool = btn.dataset.tool;
+    document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    tool = btn.dataset.tool;
   });
 });
 
-document.getElementById('ratioSlider').addEventListener('input', (e) => {
-  sendRatio = Number(e.target.value) / 100;
-  document.getElementById('ratioLabel').textContent = e.target.value + '%';
+document.getElementById('ratioBar').addEventListener('input', (e) => {
+  ratio = Number(e.target.value) / 100;
+  document.getElementById('ratioTxt').textContent = e.target.value + '%';
 });
 
-document.getElementById('weapBtn').addEventListener('click', () => socket.emit('upgradeWeapon'));
+document.getElementById('weapUp').addEventListener('click', () => socket.emit('upgradeWeapon'));
+document.getElementById('openTrade').addEventListener('click', () => togglePanel('trade'));
+document.getElementById('openAlly').addEventListener('click', () => togglePanel('ally'));
 
-document.getElementById('tradeToggle').addEventListener('click', () => {
-  toggleDrawer('trade');
-});
-
-document.getElementById('allyToggle').addEventListener('click', () => {
-  toggleDrawer('ally');
-});
-
-function toggleDrawer(name) {
-  if (activePanel === name) {
-    activePanel = null;
-    drawer.classList.remove('open');
+function togglePanel(name) {
+  if (panel === name) {
+    panel = null;
+    panelEl.classList.remove('open');
   } else {
-    activePanel = name;
-    drawer.classList.add('open');
-    renderDrawer();
+    panel = name;
+    panelEl.classList.add('open');
+    renderPanel();
   }
 }
 
-// Перевод касания на экране в координаты пикселя сетки (gx, gy)
 canvas.addEventListener('pointerdown', (e) => {
   if (!state) return;
-  const rect = canvas.getBoundingClientRect();
-  const px = e.clientX - rect.left;
-  const py = e.clientY - rect.top;
-
-  const cellW = canvas.width / state.cols;
-  const cellH = canvas.height / state.rows;
-  const gx = Math.floor(px / cellW);
-  const gy = Math.floor(py / cellH);
+  const r = canvas.getBoundingClientRect();
+  const cw = canvas.width / state.cols;
+  const ch = canvas.height / state.rows;
+  const gx = Math.floor((e.clientX - r.left) / cw);
+  const gy = Math.floor((e.clientY - r.top) / ch);
 
   if (gx >= 0 && gx < state.cols && gy >= 0 && gy < state.rows) {
-    socket.emit('cellClick', {
-      gx,
-      gy,
-      tool: currentTool,
-      sendRatio
-    });
-    // После спавна автоматически переключаем на инструмент атаки
-    if (currentTool === 'spawn') {
-      currentTool = 'attack';
+    socket.emit('clickCell', { gx, gy, tool, ratio });
+    if (tool === 'spawn') {
+      tool = 'attack';
       document.querySelectorAll('[data-tool]').forEach(b => {
-        b.classList.toggle('activeTool', b.dataset.tool === 'attack');
+        b.classList.toggle('active', b.dataset.tool === 'attack');
       });
     }
   }
 });
 
-socket.on('init', ({ playerId, state: s }) => {
-  myId = playerId;
+socket.on('init', ({ id, state: s }) => {
+  myId = id;
   state = s;
-  landMask = buildLandMask(state.cols, state.rows);
-  updateTopHud();
-  drawWorld();
-  if (activePanel) renderDrawer();
+  if (!maskSent) {
+    buildRealWorldMask(s.cols, s.rows, (maskArr) => {
+      maskSent = true;
+      socket.emit('syncLandMask', maskArr);
+    });
+  }
+  updateHud();
+  render();
+  if (panel) renderPanel();
 });
 
-socket.on('stateUpdate', (s) => {
+socket.on('state', (s) => {
   state = s;
-  if (!landMask) landMask = buildLandMask(state.cols, state.rows);
-  updateTopHud();
-  drawWorld();
-  if (activePanel) renderDrawer();
+  updateHud();
+  render();
+  if (panel) renderPanel();
 });
 
 socket.on('toast', (msg) => {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.style.display = 'block';
-  clearTimeout(window.__toastTimer);
-  window.__toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
+  clearTimeout(window.__tt);
+  window.__tt = setTimeout(() => { el.style.display = 'none'; }, 3200);
 });
 
-function updateTopHud() {
+function updateHud() {
   if (!state) return;
   const me = state.players[myId];
   if (me) {
-    document.getElementById('troopsVal').textContent = Math.floor(me.troops).toLocaleString();
-    document.getElementById('moneyVal').textContent = Math.floor(me.money).toLocaleString();
-    document.getElementById('goodsVal').textContent = Math.floor(me.goods);
-    document.getElementById('weaponVal').textContent = me.weaponLv;
-
-    const myB = (state.buildings || []).filter(b => b.ownerId === myId);
-    const links = myB.filter(b => b.linkedTo).length;
-    document.getElementById('infraBadge').textContent = `🛤️ Связей: ${links}`;
+    document.getElementById('troops').textContent = Math.floor(me.troops).toLocaleString();
+    document.getElementById('money').textContent = Math.floor(me.money).toLocaleString();
+    document.getElementById('goods').textContent = Math.floor(me.goods);
+    document.getElementById('weapon').textContent = me.weaponLv;
+    const hasP = (state.buildings || []).some(b => b.ownerId === myId && b.type === 'port');
+    document.getElementById('portInfo').textContent = hasP ? '⚓ Порт: Есть' : '⚓ Порт: Нет';
   }
   if (state.logs && state.logs[0]) {
-    document.getElementById('logBar').textContent = state.logs[0];
+    document.getElementById('log').textContent = state.logs[0];
   }
 }
 
-function drawWorld() {
-  if (!state || !landMask) return;
-  const { cols, rows, owners } = state;
+function render() {
+  if (!state) return;
+  const { cols, rows, land, owners } = state;
   const cw = canvas.width / cols;
   const ch = canvas.height / rows;
 
-  // 1. Синий океан
-  ctx.fillStyle = '#0c4a6e';
+  // Синий океан
+  ctx.fillStyle = '#125b8a';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // 2. Зелёная суша как со спутника + захваченные пиксели игроков/ботов
+  // Реальная зелёная суша со спутника + захваченные пиксели
   for (let gy = 0; gy < rows; gy++) {
     for (let gx = 0; gx < cols; gx++) {
       const i = gy * cols + gx;
-      const isLand = landMask[i] === 1;
+      const isL = land && land[i] === 1;
       const ownerId = owners[i];
 
       if (ownerId && state.players[ownerId]) {
         ctx.fillStyle = state.players[ownerId].color;
         ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.ceil(ch));
-      } else if (isLand) {
-        // Естественные оттенки зелёной суши
-        const shade = ((gx * 7 + gy * 13) % 3);
-        ctx.fillStyle = shade === 0 ? '#2f855a' : (shade === 1 ? '#38a169' : '#48bb78');
+
+        // Пиксельная граница вокруг занятых территорий (как на твоих скриншотах)
+        const nSame = (dx, dy) => {
+          const nx = gx + dx, ny = gy + dy;
+          if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) return true;
+          return owners[ny * cols + nx] === ownerId;
+        };
+        ctx.fillStyle = '#111827';
+        if (!nSame(0, -1)) ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.max(1.5, ch * 0.25));
+        if (!nSame(0, 1))  ctx.fillRect(gx * cw, (gy + 1) * ch - Math.max(1.5, ch * 0.25), Math.ceil(cw), Math.max(1.5, ch * 0.25));
+        if (!nSame(-1, 0)) ctx.fillRect(gx * cw, gy * ch, Math.max(1.5, cw * 0.25), Math.ceil(ch));
+        if (!nSame(1, 0))  ctx.fillRect((gx + 1) * cw - Math.max(1.5, cw * 0.25), gy * ch, Math.max(1.5, cw * 0.25), Math.ceil(ch));
+      } else if (isL) {
+        const tone = (gx * 3 + gy * 5) % 3;
+        ctx.fillStyle = tone === 0 ? '#3f8f4e' : (tone === 1 ? '#4ea358' : '#5bb362');
         ctx.fillRect(gx * cw, gy * ch, Math.ceil(cw), Math.ceil(ch));
       }
     }
   }
 
-  // 3. Инфраструктура (линии связей между городами, заводами и портами)
-  const buildingMap = {};
-  for (const b of state.buildings || []) {
-    buildingMap[b.id] = b;
-  }
+  // Связи инфраструктуры между строениями
+  const bMap = {};
+  for (const b of state.buildings || []) bMap[b.id] = b;
 
   ctx.save();
   ctx.strokeStyle = '#fde047';
   ctx.lineWidth = 2;
   ctx.setLineDash([4, 3]);
   for (const b of state.buildings || []) {
-    if (b.linkedTo && buildingMap[b.linkedTo]) {
-      const target = buildingMap[b.linkedTo];
+    if (b.linkTo && bMap[b.linkTo]) {
+      const o = bMap[b.linkTo];
       ctx.beginPath();
       ctx.moveTo((b.gx + 0.5) * cw, (b.gy + 0.5) * ch);
-      ctx.lineTo((target.gx + 0.5) * cw, (target.gy + 0.5) * ch);
+      ctx.lineTo((o.gx + 0.5) * cw, (o.gy + 0.5) * ch);
       ctx.stroke();
     }
   }
   ctx.restore();
 
-  // 4. Поставленные пользователем города, заводы и порты
-  ctx.font = 'bold 13px sans-serif';
+  // Строения игрока (город, завод, порт)
+  ctx.font = 'bold 12px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const b of state.buildings || []) {
     const icon = b.type === 'city' ? '🏙️' : (b.type === 'factory' ? '🏭' : '⚓');
-    const x = (b.gx + 0.5) * cw;
-    const y = (b.gy + 0.5) * ch;
-    ctx.fillText(icon, x, y);
+    ctx.fillText(icon, (b.gx + 0.5) * cw, (b.gy + 0.5) * ch);
   }
 
-  // 5. Активные попиксельные атаки на карте
-  for (const atk of state.pixelAttacks || []) {
-    const x = (atk.targetGx + 0.5) * cw;
-    const y = (atk.targetGy + 0.5) * ch;
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(6, cw * 1.4), 0, Math.PI * 2);
+  // Активные попиксельные атаки
+  for (const a of state.attacks || []) {
+    const x = (a.gx + 0.5) * cw;
+    const y = (a.gy + 0.5) * ch;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(5, cw * 1.3), 0, Math.PI * 2);
     ctx.stroke();
-
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(x - 24, y - 18, 48, 13);
-    ctx.fillStyle = '#fde047';
-    ctx.font = 'bold 9px sans-serif';
-    ctx.fillText(`⚔️${Math.floor(atk.troops)}`, x, y - 11);
   }
 }
 
-function renderDrawer() {
-  if (!state || !activePanel) return;
+function renderPanel() {
+  if (!state || !panel) return;
   const me = state.players[myId];
   if (!me) return;
 
-  if (activePanel === 'trade') {
+  if (panel === 'trade') {
     const others = Object.values(state.players).filter(p => p.id !== myId);
-    const myPorts = (state.buildings || []).filter(b => b.ownerId === myId && b.type === 'port').length;
-
-    let html = `<div style="margin-bottom:6px;color:${myPorts > 0 ? '#38bdf8' : '#f87171'};">
-      ${myPorts > 0 ? `⚓ Портов: ${myPorts} — можно торговать с игроками` : '⚠️ Построй Порт (⚓) на берегу для торговли!'}
+    const hasP = (state.buildings || []).some(b => b.ownerId === myId && b.type === 'port');
+    let h = `<div style="margin-bottom:6px;color:${hasP ? '#38bdf8' : '#f87171'};">
+      ${hasP ? '⚓ Порт построен: доступна торговля с игроками' : '⚠️ Построй порт (⚓) на берегу для торговли'}
     </div>`;
-
     if (others.length > 0) {
-      html += `
-        <div class="rowLine">
-          <select id="trWho">${others.map(o => `<option value="${o.id}">${o.name}</option>`).join('')}</select>
-          <input id="trGoods" type="number" value="10" min="5" style="width:52px;">
-          <input id="trPrice" type="number" value="350" min="50" style="width:62px;">
-          <button onclick="postTrade()">Продать</button>
+      h += `
+        <div class="line">
+          <select id="tWho">${others.map(o => `<option value="${o.id}">${o.name}</option>`).join('')}</select>
+          <input id="tGoods" type="number" value="10" min="5" style="width:52px;">
+          <input id="tPrice" type="number" value="350" min="50" style="width:62px;">
+          <button onclick="sendTrade()">Продать</button>
         </div>
       `;
     }
-
-    (state.tradeOffers || [])
-      .filter(o => o.targetId === myId)
-      .forEach(o => {
-        const sName = state.players[o.sellerId]?.name || 'Игрок';
-        html += `
-          <div class="rowLine">
-            <div><b>${sName}</b>: ${o.goods} тв. за <b>$${o.price}</b></div>
-            <button onclick="takeTrade('${o.id}')">Купить</button>
-          </div>
-        `;
-      });
-
-    drawer.innerHTML = html;
-  } else if (activePanel === 'ally') {
+    (state.trades || []).filter(t => t.toId === myId).forEach(t => {
+      const sn = state.players[t.sellerId]?.name || 'Игрок';
+      h += `<div class="line"><div><b>${sn}</b>: ${t.goods} тв. за <b>$${t.price}</b></div><button onclick="buyTrade('${t.id}')">Купить</button></div>`;
+    });
+    panelEl.innerHTML = h;
+  } else if (panel === 'ally') {
     const others = Object.values(state.players).filter(p => p.id !== myId);
-    if (others.length === 0) {
-      drawer.innerHTML = '<div>Других игроков пока нет в сети.</div>';
-      return;
-    }
-    drawer.innerHTML = others.map(o => {
-      const same = me.allianceId && me.allianceId === o.allianceId;
-      return `
-        <div class="rowLine">
-          <div><b>${o.name}</b> ${same ? '<span style="color:#4ade80;">(В альянсе)</span>' : ''}</div>
-          <button onclick="makeAlly('${o.id}')">${same ? 'Союзник' : 'В альянс'}</button>
-        </div>
-      `;
-    }).join('');
+    panelEl.innerHTML = others.length
+      ? others.map(o => {
+          const isA = me.allianceId && me.allianceId === o.allianceId;
+          return `<div class="line"><div><b>${o.name}</b> ${isA ? '<span style="color:#4ade80;">(Союзник)</span>' : ''}</div><button onclick="makeAlly('${o.id}')">${isA ? 'Союзник' : 'Альянс'}</button></div>`;
+        }).join('')
+      : '<div>Других игроков пока нет в сети.</div>';
   }
 }
 
-window.postTrade = () => {
-  socket.emit('sendTrade', {
-    targetId: document.getElementById('trWho').value,
-    goods: Number(document.getElementById('trGoods').value),
-    price: Number(document.getElementById('trPrice').value)
-  });
-};
-window.takeTrade = (id) => socket.emit('buyTrade', id);
-window.makeAlly = (targetId) => socket.emit('joinAllianceWith', targetId);
+window.sendTrade = () => socket.emit('makeTrade', {
+  toId: document.getElementById('tWho').value,
+  goods: Number(document.getElementById('tGoods').value),
+  price: Number(document.getElementById('tPrice').value)
+});
+window.buyTrade = (id) => socket.emit('acceptTrade', id);
+window.makeAlly = (toId) => socket.emit('allyWith', toId);
